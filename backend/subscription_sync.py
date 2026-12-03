@@ -9,6 +9,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Optional
 
+from entitlements import parse_iso_datetime
+
 
 def _as_mapping(sub: Any) -> Optional[dict]:
     if isinstance(sub, dict):
@@ -95,3 +97,43 @@ def subscription_write_from_stripe(sub: Any) -> Optional[dict]:
     elif status == "canceled":
         fields["tier"] = "free"
     return {"customer_id": customer_id, "set": fields}
+
+
+# Statuses that still represent the subscription the customer is paying for.
+_LIVE_STATUSES = frozenset({"active", "trialing"})
+
+
+def should_apply_subscription_write(
+    user: dict,
+    retrieved_id: Optional[str],
+    retrieved_status: Optional[str],
+    retrieved_period_end: Any,
+) -> bool:
+    """Ignore a webhook that would replace a different live subscription.
+
+    A customer can have two Stripe subscriptions: a second checkout while the
+    first is still active, or a new signup while the canceled subscription's
+    webhook is still retrying. The handler loads whichever id the event names.
+    Writing that object over the user drops Pro and points the next renewal at
+    the subscription that already ended, while the other one keeps billing.
+    """
+    stored = (user or {}).get("subscription") or {}
+    stored_id = stored.get("stripe_subscription_id")
+    if (
+        not isinstance(stored_id, str)
+        or not stored_id.startswith("sub_")
+        or not isinstance(retrieved_id, str)
+        or stored_id == retrieved_id
+    ):
+        return True
+    if stored.get("status") not in _LIVE_STATUSES:
+        return True
+    if retrieved_status not in _LIVE_STATUSES:
+        return False
+    incoming_end = parse_iso_datetime(retrieved_period_end)
+    stored_end = parse_iso_datetime(stored.get("current_period_end"))
+    if incoming_end is None:
+        return False
+    if stored_end is None:
+        return True
+    return incoming_end > stored_end
