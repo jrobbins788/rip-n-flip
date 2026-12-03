@@ -37,7 +37,7 @@ from core import (
     STRIPE_API_KEY,
     PRO_PRICE_AMOUNT_USD,
 )
-from subscription_sync import subscription_write_from_stripe
+from subscription_sync import should_apply_subscription_write, subscription_write_from_stripe
 
 router = APIRouter(prefix="/api", tags=["subscription"])
 
@@ -316,6 +316,22 @@ async def stripe_subscription_webhook(request: Request):
             f"[webhook] ignoring {etype} for admin-revoked subscription {retrieved_sub_id}"
         )
         return {"received": True, "verified": verified, "applied": False, "ignored": "admin_revoke"}
+    if not should_apply_subscription_write(
+        user,
+        retrieved_sub_id if isinstance(retrieved_sub_id, str) else None,
+        retrieved_status if isinstance(retrieved_status, str) else None,
+        sub_set.get("subscription.current_period_end"),
+    ):
+        logger.info(
+            f"[webhook] ignoring {etype} for {retrieved_sub_id}; "
+            f"user {user['user_id']} is on a different live subscription"
+        )
+        return {
+            "received": True,
+            "verified": verified,
+            "applied": False,
+            "ignored": "other_subscription",
+        }
     if retrieved_status == "active":
         sub_set["subscription.revoked_by_admin"] = False
     sub_set["subscription.updated_at"] = datetime.now(timezone.utc).isoformat()

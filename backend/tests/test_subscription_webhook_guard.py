@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fastapi.testclient import TestClient
 
 import server
-from subscription_sync import subscription_write_from_stripe
+from subscription_sync import should_apply_subscription_write, subscription_write_from_stripe
 
 
 PERIOD_END = 1_900_000_000
@@ -91,6 +91,50 @@ def test_period_end_on_the_subscription_item_still_grants_pro():
     assert decision["set"]["tier"] == "pro"
     assert decision["set"]["pro_until"] == PERIOD_END_ISO
     assert decision["set"]["subscription.current_period_end"] == PERIOD_END_ISO
+
+
+def _live_user(sub_id: str, period_end: str, status: str = "active") -> dict:
+    return {
+        "user_id": "user_real",
+        "tier": "pro",
+        "pro_until": period_end,
+        "pro_source": "stripe_subscription",
+        "subscription": {
+            "status": status,
+            "stripe_customer_id": "cus_real",
+            "stripe_subscription_id": sub_id,
+            "current_period_end": period_end,
+        },
+    }
+
+
+def test_canceled_event_for_a_different_subscription_is_not_applied():
+    """The customer paid for sub_new. sub_old ending must not clear Pro."""
+    user = _live_user("sub_new", "2030-06-01T00:00:00+00:00")
+    assert should_apply_subscription_write(
+        user, "sub_old", "canceled", PERIOD_END_ISO
+    ) is False
+
+
+def test_older_active_subscription_does_not_replace_a_longer_one():
+    user = _live_user("sub_new", "2030-06-01T00:00:00+00:00")
+    assert should_apply_subscription_write(
+        user, "sub_old", "active", PERIOD_END_ISO
+    ) is False
+
+
+def test_newer_active_subscription_replaces_a_shorter_live_one():
+    user = _live_user("sub_old", PERIOD_END_ISO)
+    assert should_apply_subscription_write(
+        user, "sub_new", "active", "2030-06-01T00:00:00+00:00"
+    ) is True
+
+
+def test_same_subscription_cancel_still_applies():
+    user = _live_user("sub_live", PERIOD_END_ISO)
+    assert should_apply_subscription_write(
+        user, "sub_live", "canceled", PERIOD_END_ISO
+    ) is True
 
 
 def test_past_due_does_not_grant_pro():
@@ -227,6 +271,59 @@ def test_forged_invoice_does_not_mark_payment_paid():
     assert resp.json()["applied"] is False
     mock_db.payment_transactions.update_one.assert_not_called()
     mock_db.users.update_one.assert_not_called()
+
+
+def test_canceled_webhook_for_another_subscription_does_not_drop_pro():
+    mock_db = _mock_db()
+    mock_db.users.find_one = AsyncMock(
+        return_value=_live_user("sub_new", "2030-06-01T00:00:00+00:00")
+    )
+    retrieved = {
+        "id": "sub_old",
+        "customer": "cus_real",
+        "status": "canceled",
+        "current_period_end": PERIOD_END,
+        "cancel_at_period_end": False,
+    }
+    with patch("routes.subscription.db", mock_db), patch(
+        "routes.subscription.stripe_sdk.Subscription.retrieve", return_value=retrieved
+    ), TestClient(server.app) as client:
+        resp = client.post(
+            "/api/webhook/stripe-subscription",
+            json=_forged_active_body(customer="cus_real", sub_id="sub_old"),
+        )
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["applied"] is False
+    assert body["ignored"] == "other_subscription"
+    mock_db.users.update_one.assert_not_called()
+
+
+def test_same_subscription_cancel_webhook_still_clears_pro():
+    mock_db = _mock_db()
+    mock_db.users.find_one = AsyncMock(return_value=_live_user("sub_live", PERIOD_END_ISO))
+    retrieved = {
+        "id": "sub_live",
+        "customer": "cus_real",
+        "status": "canceled",
+        "current_period_end": PERIOD_END,
+        "cancel_at_period_end": False,
+    }
+    with patch("routes.subscription.db", mock_db), patch(
+        "routes.subscription.stripe_sdk.Subscription.retrieve", return_value=retrieved
+    ), TestClient(server.app) as client:
+        resp = client.post(
+            "/api/webhook/stripe-subscription",
+            json=_forged_active_body(customer="cus_real", sub_id="sub_live"),
+        )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["applied"] is True
+    written = mock_db.users.update_one.await_args.args[1]["$set"]
+    assert written["tier"] == "free"
+    assert written["subscription.status"] == "canceled"
+    assert written["subscription.stripe_subscription_id"] == "sub_live"
 
 
 def test_bad_json_still_returns_400():
