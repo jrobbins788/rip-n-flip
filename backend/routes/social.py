@@ -16,17 +16,26 @@ Privacy rule:
 """
 from __future__ import annotations
 
+import asyncio
 from typing import List, Optional
 from datetime import datetime, timezone, timedelta
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
+from pymongo.errors import DuplicateKeyError
 
-from core import db, get_current_user, require_auth
+from core import db, get_current_user, logger, require_auth
+from services.dethrone import check_for_dethrone
 from services.public_reads import fetch_public_binders
 
 
 router = APIRouter(prefix="/api", tags=["social"])
+
+# One row per (pull, voter). The weekly Pro reward counts these rows, so a
+# second insert from the same voter is a second thumbs-up.
+_THUMBS_INDEX = "uniq_pull_user_vote"
+_thumbs_index_ready = False
+_thumbs_index_lock = asyncio.Lock()
 
 
 # ─── Visibility toggle ─────────────────────────────────────
@@ -184,6 +193,81 @@ class PullThumbVote(BaseModel):
     vote: str  # 'up' | 'down'
 
 
+async def _collapse_duplicate_votes() -> int:
+    """Keep one vote row per pull and voter. Recount that pull's up votes.
+
+    The recount is absolute, so two processes cleaning the same pull write
+    the same number.
+    """
+    pipeline = [
+        {"$sort": {"updated_at": -1, "created_at": -1}},
+        {"$group": {
+            "_id": {"pull_id": "$pull_id", "user_id": "$user_id"},
+            "ids": {"$push": "$_id"},
+            "n": {"$sum": 1},
+        }},
+        {"$match": {"n": {"$gt": 1}}},
+    ]
+    groups = await db.pull_thumbs.aggregate(pipeline).to_list(200)
+    removed = 0
+    pulls: set[str] = set()
+    for group in groups:
+        key = group.get("_id") or {}
+        pull_id = key.get("pull_id")
+        if isinstance(pull_id, str) and pull_id:
+            pulls.add(pull_id)
+        ids = [item for item in (group.get("ids") or []) if item is not None]
+        if len(ids) < 2:
+            continue
+        result = await db.pull_thumbs.delete_many({"_id": {"$in": ids[1:]}})
+        removed += int(getattr(result, "deleted_count", 0) or 0)
+    for pull_id in pulls:
+        remaining = await db.pull_thumbs.count_documents({"pull_id": pull_id, "vote": "up"})
+        await db.case_pulls.update_one(
+            {"pull_id": pull_id},
+            {"$set": {"thumbs_up_count": int(remaining or 0)}},
+        )
+    return removed
+
+
+async def _ensure_one_vote_per_user() -> None:
+    """Unique (pull_id, user_id) so a second insert cannot become a second vote."""
+    global _thumbs_index_ready
+    if _thumbs_index_ready:
+        return
+    async with _thumbs_index_lock:
+        if _thumbs_index_ready:
+            return
+        for _attempt in range(20):
+            try:
+                await db.pull_thumbs.create_index(
+                    [("pull_id", 1), ("user_id", 1)],
+                    unique=True,
+                    name=_THUMBS_INDEX,
+                )
+                _thumbs_index_ready = True
+                return
+            except Exception as exc:
+                removed = 0
+                try:
+                    removed = await _collapse_duplicate_votes()
+                except Exception as cleanup_exc:
+                    logger.warning("thumbs duplicate cleanup failed: %s", cleanup_exc)
+                if removed == 0:
+                    logger.warning("thumbs unique index was not created: %s", exc)
+                    return
+        logger.warning("thumbs unique index still missing after duplicate cleanup")
+
+
+async def _current_vote(pull_id: str, user_id: str) -> Optional[str]:
+    current = await db.pull_thumbs.find_one(
+        {"pull_id": pull_id, "user_id": user_id},
+        {"_id": 0, "vote": 1},
+    )
+    vote = (current or {}).get("vote")
+    return vote if isinstance(vote, str) else None
+
+
 @router.post("/case/pulls/{pull_id}/thumbs")
 async def case_thumb_pull(pull_id: str, payload: PullThumbVote, request: Request):
     """One vote per user per pull. Toggling same vote removes it.
@@ -208,41 +292,69 @@ async def case_thumb_pull(pull_id: str, payload: PullThumbVote, request: Request
     if pull["user_id"] == user["user_id"]:
         raise HTTPException(status_code=400, detail="Can't vote on your own pulls")
 
+    await _ensure_one_vote_per_user()
     existing = await db.pull_thumbs.find_one(
         {"pull_id": pull_id, "user_id": user["user_id"]}, {"_id": 0},
     )
     now_iso = datetime.now(timezone.utc).isoformat()
 
     if existing and existing.get("vote") == payload.vote:
-        await db.pull_thumbs.delete_one({"pull_id": pull_id, "user_id": user["user_id"]})
-        if payload.vote == "up":
-            await db.case_pulls.update_one(
-                {"pull_id": pull_id}, {"$inc": {"thumbs_up_count": -1}},
-            )
-        result_vote = None
+        removed = await db.pull_thumbs.delete_one(
+            {"pull_id": pull_id, "user_id": user["user_id"], "vote": payload.vote},
+        )
+        if getattr(removed, "deleted_count", 0) == 1:
+            if payload.vote == "up":
+                await db.case_pulls.update_one(
+                    {"pull_id": pull_id, "thumbs_up_count": {"$gt": 0}},
+                    {"$inc": {"thumbs_up_count": -1}},
+                )
+            result_vote = None
+        else:
+            # The other request already removed or changed this vote.
+            result_vote = await _current_vote(pull_id, user["user_id"])
     elif existing:
-        await db.pull_thumbs.update_one(
-            {"pull_id": pull_id, "user_id": user["user_id"]},
+        switched = await db.pull_thumbs.update_one(
+            {
+                "pull_id": pull_id,
+                "user_id": user["user_id"],
+                "vote": existing.get("vote"),
+            },
             {"$set": {"vote": payload.vote, "updated_at": now_iso}},
         )
-        delta = 1 if payload.vote == "up" else -1
-        await db.case_pulls.update_one(
-            {"pull_id": pull_id}, {"$inc": {"thumbs_up_count": delta}},
-        )
-        result_vote = payload.vote
+        if getattr(switched, "modified_count", 0) == 1:
+            if payload.vote == "up":
+                await db.case_pulls.update_one(
+                    {"pull_id": pull_id},
+                    {"$inc": {"thumbs_up_count": 1}},
+                )
+            elif existing.get("vote") == "up":
+                await db.case_pulls.update_one(
+                    {"pull_id": pull_id, "thumbs_up_count": {"$gt": 0}},
+                    {"$inc": {"thumbs_up_count": -1}},
+                )
+            result_vote = payload.vote
+        else:
+            result_vote = await _current_vote(pull_id, user["user_id"])
     else:
-        await db.pull_thumbs.insert_one({
-            "pull_id": pull_id,
-            "user_id": user["user_id"],
-            "vote": payload.vote,
-            "created_at": now_iso,
-            "updated_at": now_iso,
-        })
-        if payload.vote == "up":
-            await db.case_pulls.update_one(
-                {"pull_id": pull_id}, {"$inc": {"thumbs_up_count": 1}},
-            )
-        result_vote = payload.vote
+        try:
+            await db.pull_thumbs.insert_one({
+                "pull_id": pull_id,
+                "user_id": user["user_id"],
+                "vote": payload.vote,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+            })
+        except DuplicateKeyError:
+            # The other request already stored this voter's row. Leave it.
+            # Treating that row as a toggle would delete the only real vote.
+            result_vote = await _current_vote(pull_id, user["user_id"])
+        else:
+            if payload.vote == "up":
+                await db.case_pulls.update_one(
+                    {"pull_id": pull_id},
+                    {"$inc": {"thumbs_up_count": 1}},
+                )
+            result_vote = payload.vote
 
     fresh = await db.case_pulls.find_one(
         {"pull_id": pull_id}, {"_id": 0, "thumbs_up_count": 1},
@@ -252,7 +364,6 @@ async def case_thumb_pull(pull_id: str, payload: PullThumbVote, request: Request
     # Best-effort; never break the vote response if this fails.
     if payload.vote == "up" and result_vote == "up":
         try:
-            from services.dethrone import check_for_dethrone
             await check_for_dethrone()
         except Exception:
             pass
