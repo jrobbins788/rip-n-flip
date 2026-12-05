@@ -3,61 +3,87 @@ import { Link, useSearchParams } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import { Button } from '@/components/ui/button';
 import { CheckCircle, XCircle, Loader2, ShoppingBag, ArrowRight } from 'lucide-react';
+import {
+  classifyPaymentPoll,
+  PAYMENT_POLL_INTERVAL_MS,
+  PAYMENT_POLL_LIMIT,
+} from '../lib/paymentStatus';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
 
 export default function PaymentSuccess() {
   const [searchParams] = useSearchParams();
-  const [status, setStatus] = useState('loading'); // loading, success, failed
+  const [status, setStatus] = useState('loading'); // loading, success, processing, failed
   const [paymentData, setPaymentData] = useState(null);
+  const [pollNonce, setPollNonce] = useState(0);
   const sessionId = searchParams.get('session_id');
 
   useEffect(() => {
-    if (sessionId) {
-      pollPaymentStatus(sessionId);
-    } else {
+    if (!sessionId) {
       setStatus('failed');
-    }
-  }, [sessionId]);
-
-  const pollPaymentStatus = async (sid, attempts = 0) => {
-    const maxAttempts = 5;
-    const pollInterval = 2000;
-
-    if (attempts >= maxAttempts) {
-      setStatus('failed');
-      return;
+      return undefined;
     }
 
-    try {
-      const response = await fetch(`${API}/payments/status/${sid}`, {
-        credentials: 'include'
-      });
-      
-      if (!response.ok) throw new Error('Failed to check payment status');
+    let cancelled = false;
+    const timers = [];
 
-      const data = await response.json();
-      setPaymentData(data);
+    const finish = (next) => {
+      if (!cancelled) setStatus(next);
+    };
 
-      if (data.payment_status === 'paid') {
-        setStatus('success');
-        return;
-      } else if (data.status === 'expired' || data.status === 'failed') {
-        setStatus('failed');
-        return;
+    const pollPaymentStatus = async (sid, attempts = 0) => {
+      if (cancelled) return;
+
+      try {
+        const response = await fetch(`${API}/payments/status/${sid}`, {
+          credentials: 'include'
+        });
+
+        if (!response.ok) throw new Error('Failed to check payment status');
+
+        const data = await response.json();
+        if (cancelled) return;
+        setPaymentData(data);
+
+        const view = classifyPaymentPoll({
+          paymentStatus: data.payment_status,
+          sessionStatus: data.status,
+          attempts,
+          maxAttempts: PAYMENT_POLL_LIMIT,
+        });
+        if (view === 'poll') {
+          timers.push(setTimeout(() => pollPaymentStatus(sid, attempts + 1), PAYMENT_POLL_INTERVAL_MS));
+          return;
+        }
+        finish(view);
+      } catch (error) {
+        console.error('Error checking payment status:', error);
+        const view = classifyPaymentPoll({
+          attempts,
+          maxAttempts: PAYMENT_POLL_LIMIT,
+          requestFailed: true,
+        });
+        if (view === 'poll') {
+          timers.push(setTimeout(() => pollPaymentStatus(sid, attempts + 1), PAYMENT_POLL_INTERVAL_MS));
+          return;
+        }
+        finish(view);
       }
+    };
 
-      // Continue polling
-      setTimeout(() => pollPaymentStatus(sid, attempts + 1), pollInterval);
-    } catch (error) {
-      console.error('Error checking payment status:', error);
-      if (attempts < maxAttempts - 1) {
-        setTimeout(() => pollPaymentStatus(sid, attempts + 1), pollInterval);
-      } else {
-        setStatus('failed');
-      }
-    }
+    setStatus('loading');
+    pollPaymentStatus(sessionId);
+
+    return () => {
+      cancelled = true;
+      timers.forEach((timer) => clearTimeout(timer));
+    };
+  }, [sessionId, pollNonce]);
+
+  const checkAgain = () => {
+    setStatus('loading');
+    setPollNonce((nonce) => nonce + 1);
   };
 
   return (
@@ -109,6 +135,34 @@ export default function PaymentSuccess() {
                   <Button variant="outline" className="w-full border-[#27272a] text-white hover:bg-white/5">
                     <span className="flex items-center gap-2">
                       <ShoppingBag className="w-5 h-5" /> CONTINUE SHOPPING
+                    </span>
+                  </Button>
+                </Link>
+              </div>
+            </div>
+          )}
+
+          {status === 'processing' && (
+            <div className="text-center bg-[#0a0a0a] border border-[#00F0FF]/50 p-12" data-testid="payment-processing">
+              <Loader2 className="w-16 h-16 text-[#00F0FF] mx-auto mb-6 animate-spin" />
+              <h1 className="font-heading text-3xl font-bold text-white mb-2">PAYMENT PROCESSING</h1>
+              <p className="text-white/50 mb-6">
+                The card processor has not finished this payment yet. Don't buy this card again.
+                If the charge goes through, it shows up in your vault.
+              </p>
+
+              <div className="flex flex-col gap-3">
+                <Button
+                  onClick={checkAgain}
+                  className="w-full bg-[#00F0FF] text-black hover:bg-[#00F0FF]/90 font-heading tracking-wider"
+                  data-testid="check-payment-again"
+                >
+                  CHECK AGAIN
+                </Button>
+                <Link to="/vault" data-testid="processing-go-to-vault">
+                  <Button variant="outline" className="w-full border-[#27272a] text-white hover:bg-white/5">
+                    <span className="flex items-center gap-2">
+                      VIEW IN VAULT <ArrowRight className="w-5 h-5" />
                     </span>
                   </Button>
                 </Link>
