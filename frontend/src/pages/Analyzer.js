@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import ShareVerdictButton from '../components/ShareVerdictButton';
 import { Brain, ArrowLeft, TrendingUp, Trophy, Skull, Sparkles, Loader2, Flame, ExternalLink } from 'lucide-react';
+import { isFeaturedBox } from '../lib/boxMath';
 
 import usePageMeta from '../hooks/usePageMeta';
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -96,15 +97,11 @@ export default function Analyzer() {
                 {packs.map((p) => {
                   const sportClass = sportColors[p.sport] || 'border-white/20 bg-white/5 text-white/80';
                   const isActive = selectedId === p.pack_id;
-                  return (
-                    <button
-                      key={p.pack_id}
-                      onClick={() => pickPack(p.pack_id)}
-                      data-testid={`analyzer-pick-${p.pack_id}`}
-                      className={`text-left bg-[#0a0a0a] border p-4 transition-all ${
-                        isActive ? 'border-[#00F0FF]' : 'border-[#27272a] hover:border-white/40'
-                      }`}
-                    >
+                  const className = `text-left bg-[#0a0a0a] border p-4 transition-all block ${
+                    isActive ? 'border-[#00F0FF]' : 'border-[#27272a] hover:border-white/40'
+                  }`;
+                  const body = (
+                    <>
                       <div className={`inline-flex text-[10px] font-mono px-1.5 py-0.5 border ${sportClass} mb-2`}>
                         {p.sport}
                       </div>
@@ -113,6 +110,29 @@ export default function Analyzer() {
                         <span className="text-xs text-white/50">~${p.retail_price}</span>
                         <span className="text-[10px] font-mono text-[#FF0099]">{p.badge}</span>
                       </div>
+                    </>
+                  );
+                  if (isFeaturedBox(p.pack_id)) {
+                    return (
+                      <Link
+                        key={p.pack_id}
+                        to={`/box/${p.pack_id}`}
+                        data-testid={`analyzer-pick-${p.pack_id}`}
+                        className={className}
+                      >
+                        {body}
+                        <div className="mt-2 text-[10px] font-mono text-[#00F0FF]">OPEN THE MATH →</div>
+                      </Link>
+                    );
+                  }
+                  return (
+                    <button
+                      key={p.pack_id}
+                      onClick={() => pickPack(p.pack_id)}
+                      data-testid={`analyzer-pick-${p.pack_id}`}
+                      className={className}
+                    >
+                      {body}
                     </button>
                   );
                 })}

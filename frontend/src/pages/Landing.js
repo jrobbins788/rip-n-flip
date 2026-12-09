@@ -7,6 +7,7 @@ import HotPacksFeed from '../components/HotPacksFeed';
 import { Button } from '@/components/ui/button';
 import { Brain, ArrowRight, Sparkles, Dice5, Layers, Lock, Zap, ShoppingBag, TrendingUp, Database, Eye } from 'lucide-react';
 import { colorizeWords } from '../lib/colorize';
+import { boxPath } from '../lib/boxMath';
 
 import usePageMeta from '../hooks/usePageMeta';
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -228,7 +229,7 @@ export default function Landing() {
                 {topPacks.map((p) => (
                   <Link
                     key={p.pack_id}
-                    to={`/analyzer?pack=${p.pack_id}`}
+                    to={boxPath(p.pack_id)}
                     data-testid={`hero-pack-${p.pack_id}`}
                     className="text-left bg-[#0a0a0a] border border-[#27272a] hover:border-[#39FF14] p-4 transition-all group"
                   >
@@ -390,6 +391,7 @@ export default function Landing() {
           </Link>
           <div className="flex items-center gap-6 text-white/40">
             <Link to="/analyzer" className="hover:text-white transition">Analyzer</Link>
+            <Link to="/boxes" className="hover:text-white transition">Boxes</Link>
             <Link to="/predictor" className="hover:text-white transition">Predictor</Link>
             <Link to="/case" className="hover:text-white transition">Binder</Link>
             <Link to="/marketplace" className="hover:text-white transition">Market</Link>

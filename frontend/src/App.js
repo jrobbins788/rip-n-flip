@@ -24,6 +24,8 @@ import AdminLogin from "./pages/AdminLogin";
 import DisplayCase from "./pages/DisplayCase";
 import PublicGallery from "./pages/PublicGallery";
 import PublicBinder from "./pages/PublicBinder";
+import BoxesIndex from "./pages/BoxesIndex";
+import BoxDetail from "./pages/BoxDetail";
 
 // Components
 import FanaticBot from "./components/FanaticBot";
@@ -56,6 +58,8 @@ function AppRouter() {
       <Route path="/payment-success" element={<PaymentSuccess />} />
       <Route path="/chat" element={<FanaticChat />} />
       <Route path="/analyzer" element={<Analyzer />} />
+      <Route path="/boxes" element={<BoxesIndex />} />
+      <Route path="/box/:slug" element={<BoxDetail />} />
       <Route path="/predictor" element={<Predictor />} />
       <Route path="/admin" element={<Admin />} />
       <Route path="/admin/login" element={<AdminLogin />} />
