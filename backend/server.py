@@ -24,6 +24,7 @@ from bs4 import BeautifulSoup
 import stripe as stripe_sdk
 from emergentintegrations.payments.stripe.checkout import StripeCheckout, CheckoutSessionResponse, CheckoutStatusResponse, CheckoutSessionRequest
 from marketplace_checkout import listing_id_to_mark_sold
+from box_math import FEATURED_BOX_IDS, live_overlay_from_verdict
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -794,6 +795,14 @@ async def _real_market_verdict(pack: dict) -> dict:
 
     sealed_avg = pack_sold.get("avg") if pack_sold.get("count", 0) > 0 else pack_active.get("avg")
     sealed_source = "sold" if (pack_sold.get("count", 0) > 0) else ("active" if pack_active.get("count", 0) > 0 else None)
+    sealed_observed_at = None
+    sealed_data_source = None
+    if pack_sold.get("count", 0) > 0 and pack_sold.get("avg") is not None:
+        sealed_observed_at = datetime.now(timezone.utc).isoformat()
+        sealed_data_source = pack_sold.get("data_source")
+    elif sealed_source == "active":
+        sealed_observed_at = datetime.now(timezone.utc).isoformat()
+        sealed_data_source = pack_active.get("data_source")
 
     # ── Persist last_known_avg whenever we got fresh data ──
     if sealed_avg:
@@ -839,6 +848,8 @@ async def _real_market_verdict(pack: dict) -> dict:
             if data.get("avg"):
                 sealed_avg = float(data["avg"])
                 sealed_source = "cached_sold" if sold_flag else "cached_active"
+                sealed_observed_at = fetched.isoformat()
+                sealed_data_source = data.get("data_source")
                 cached_age_days = max(0, (datetime.now(timezone.utc) - fetched).days)
                 break
 
@@ -851,9 +862,11 @@ async def _real_market_verdict(pack: dict) -> dict:
         if lk and lk.get("last_known_avg"):
             sealed_avg = float(lk["last_known_avg"])
             sealed_source = "last_known"
+            sealed_data_source = None
             try:
                 lu = lk.get("last_updated")
                 if isinstance(lu, str):
+                    sealed_observed_at = lu
                     lu_dt = datetime.fromisoformat(lu)
                     if lu_dt.tzinfo is None:
                         lu_dt = lu_dt.replace(tzinfo=timezone.utc)
@@ -884,6 +897,16 @@ async def _real_market_verdict(pack: dict) -> dict:
         actual_avg = sold.get("avg") if sold.get("count", 0) > 0 else None
         # Fallback to estimated value range mid if eBay doesn't return data
         fallback = _midpoint_of_value_range(c.get("value", ""))
+        # For EV math: if we have real sold data, use it. Otherwise use estimate.
+        card_value = actual_avg if actual_avg else fallback
+        if actual_avg and sold.get("data_source") == "ebay_active_proxy":
+            source_label = "eBay Browse API active listings, used in place of sold prices"
+        elif actual_avg:
+            source_label = "eBay sold comps"
+        else:
+            source_label = f"Midpoint of the catalog value range {c.get('value') or ''}".strip()
+        # Probability of pulling this specific chase ≈ rare_tier_ratio / num_chase_cards (rough)
+        per_card_prob = rare_tier_ratio / max(1, len(pack["chase_cards"]))
         chase_market.append({
             "name": c["name"],
             "rarity": c.get("rarity"),
@@ -892,12 +915,10 @@ async def _real_market_verdict(pack: dict) -> dict:
             "estimated_value": c.get("value"),
             "estimated_midpoint": fallback,
             "data_source": "ebay_sold" if actual_avg else "estimated",
+            "value_used": card_value,
+            "source_label": source_label,
+            "observed_at": datetime.now(timezone.utc).isoformat() if actual_avg else None,
         })
-        # For EV math: if we have real sold data, use it. Otherwise use estimate.
-        card_value = actual_avg if actual_avg else fallback
-
-        # Probability of pulling this specific chase ≈ rare_tier_ratio / num_chase_cards (rough)
-        per_card_prob = rare_tier_ratio / max(1, len(pack["chase_cards"]))
         chase_pull_odds.append(card_value * per_card_prob)
 
     expected_chase_value = sum(chase_pull_odds)
@@ -966,6 +987,8 @@ async def _real_market_verdict(pack: dict) -> dict:
         "expected_pull_value": expected_pull_value,
         "pack_cost": round(pack_cost, 2),
         "pack_cost_source": pack_cost_source,
+        "pack_cost_data_source": sealed_data_source,
+        "pack_cost_observed_at": sealed_observed_at if pack_cost_source != "msrp_fallback" else None,
         "pack_cost_cached_age_days": cached_age_days,
         "chase_market": chase_market,
         "based_on": "real_ebay_sold_data",
@@ -1049,6 +1072,52 @@ async def analyze_pack(pack_id: str, request: Request):
         "chase_cards": pack["chase_cards"],
         "tier_odds": pack["tier_odds"],
         "verdict": verdict,
+    }
+
+
+def _box_public(pack: dict) -> dict:
+    return {
+        "slug": pack["pack_id"],
+        "name": pack["name"],
+        "sport": pack["sport"],
+        "tagline": pack["tagline"],
+        "why_hot": pack["why_hot"],
+        "retail_price": pack["retail_price"],
+        "badge": pack["badge"],
+    }
+
+
+@api_router.get("/boxes")
+async def list_featured_boxes():
+    """The five flagship boxes, one per sport. Catalog only — no price fetch."""
+    boxes = []
+    for pack_id in FEATURED_BOX_IDS:
+        pack = next((p for p in HOT_PACKS_NOW if p["pack_id"] == pack_id), None)
+        if pack:
+            boxes.append(_box_public(pack))
+    return {"boxes": boxes, "count": len(boxes)}
+
+
+@api_router.get("/boxes/{slug}")
+async def featured_box_detail(slug: str):
+    """Dated inputs for one box page. Public, and it does not spend the analyzer cap."""
+    if slug not in FEATURED_BOX_IDS:
+        raise HTTPException(status_code=404, detail="Box not found")
+    pack = next((p for p in HOT_PACKS_NOW if p["pack_id"] == slug), None)
+    if not pack:
+        raise HTTPException(status_code=404, detail="Box not found")
+
+    verdict = await _real_market_verdict(pack)
+    hit_rates = {"total_pulls": 0, "rarity_share": {}, "sample_loggers": 0, "last_updated": None}
+    try:
+        hit_rates = await _get_internal_hit_rates(slug)
+        verdict = _intelligence_adjust(verdict, pack, hit_rates)
+    except Exception as ex:
+        logger.warning(f"box page intelligence adjust failed for {slug}: {ex}")
+
+    return {
+        "box": _box_public(pack),
+        "live": live_overlay_from_verdict(verdict, hit_rates),
     }
 
 
@@ -3833,13 +3902,14 @@ async def _get_internal_hit_rates(pack_type_id: str) -> dict:
     total = int(doc.get("total_pulls") or 0)
     by_rarity = doc.get("by_rarity") or {}
     if total == 0:
-        return {"total_pulls": 0, "rarity_share": {}, "sample_loggers": 0}
+        return {"total_pulls": 0, "rarity_share": {}, "sample_loggers": 0, "last_updated": doc.get("last_updated")}
     rarity_share = {k: round(v / total, 4) for k, v in by_rarity.items() if isinstance(v, (int, float))}
     return {
         "total_pulls": total,
         "rarity_share": rarity_share,
         "sample_loggers": len(doc.get("unique_loggers") or []),
         "by_card_top": dict(sorted((doc.get("by_card") or {}).items(), key=lambda kv: -kv[1])[:5]),
+        "last_updated": doc.get("last_updated"),
     }
 
 
