@@ -7,6 +7,8 @@ from dotenv import load_dotenv
 from cors_config import install_cors
 from checkout_holds import reconcile_abandoned_checkouts
 from motor.motor_asyncio import AsyncIOMotorClient
+from pymongo import ReturnDocument
+from pymongo.errors import DuplicateKeyError
 from services.db_guard import mongo_client_kwargs
 import os
 import json
@@ -191,28 +193,88 @@ async def require_auth(request: Request) -> dict:
 
 # ============== AUTH ROUTES ==============
 
+_user_email_index_ready = False
+_user_email_index_warned = False
+
+
+async def _ensure_user_email_index() -> None:
+    """One account per email. Without this, two upserts can both insert."""
+    global _user_email_index_ready, _user_email_index_warned
+    if _user_email_index_ready:
+        return
+    try:
+        await db.users.create_index("email", unique=True, name="users_email_unique")
+    except Exception as exc:
+        if not _user_email_index_warned:
+            _user_email_index_warned = True
+            logger.warning("Could not ensure unique index on users.email: %s", exc)
+        return
+    _user_email_index_ready = True
+
+
+def _user_from_doc(doc: dict, on_update: Optional[dict]) -> dict:
+    stored = dict(doc)
+    stored.pop("_id", None)
+    if on_update:
+        stored.update(on_update)
+    return stored
+
+
+async def _upsert_user_by_email(email: str, on_insert: dict, on_update: Optional[dict] = None) -> tuple[dict, bool]:
+    """Insert this email once. Returns ``(user, created)``.
+
+    Register and Google sign-in used to ``find_one`` then ``insert_one``.
+    Two overlapping requests both saw no account and each created one. The
+    next login loads whichever document Mongo returns first, so the binder
+    and purchases on the other account are left behind.
+    """
+    await _ensure_user_email_index()
+    update: dict = {"$setOnInsert": on_insert}
+    if on_update:
+        update["$set"] = on_update
+    try:
+        previous = await db.users.find_one_and_update(
+            {"email": email},
+            update,
+            upsert=True,
+            return_document=ReturnDocument.BEFORE,
+        )
+    except DuplicateKeyError:
+        # The other signup inserted this email between the lookup and the insert.
+        previous = await db.users.find_one({"email": email}, {"_id": 0})
+        if previous is None:
+            raise
+        if on_update:
+            await db.users.update_one(
+                {"email": email, "user_id": previous["user_id"]},
+                {"$set": on_update},
+            )
+        return _user_from_doc(previous, on_update), False
+    if previous is None:
+        return dict(on_insert), True
+    return _user_from_doc(previous, on_update), False
+
+
 @api_router.post("/auth/register")
 async def register(user_data: UserCreate, response: Response):
-    existing = await db.users.find_one({"email": user_data.email}, {"_id": 0})
-    if existing:
-        raise HTTPException(status_code=400, detail="Email already registered")
-    
     user_id = f"user_{uuid.uuid4().hex[:12]}"
     hashed_pw = hash_password(user_data.password)
-    
-    user_doc = {
-        "user_id": user_id,
-        "email": user_data.email,
-        "name": user_data.name,
-        "password_hash": hashed_pw,
-        "picture": None,
-        "cash_app_tag": None,
-        "created_at": datetime.now(timezone.utc).isoformat()
-    }
-    
-    await db.users.insert_one(user_doc)
-    
-    token = create_jwt_token(user_id)
+    user, created = await _upsert_user_by_email(
+        user_data.email,
+        {
+            "user_id": user_id,
+            "email": user_data.email,
+            "name": user_data.name,
+            "password_hash": hashed_pw,
+            "picture": None,
+            "cash_app_tag": None,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    if not created:
+        raise HTTPException(status_code=400, detail="Email already registered")
+
+    token = create_jwt_token(user["user_id"])
     response.set_cookie(
         key="session_token",
         value=token,
@@ -224,7 +286,7 @@ async def register(user_data: UserCreate, response: Response):
     )
     
     return {
-        "user_id": user_id,
+        "user_id": user["user_id"],
         "email": user_data.email,
         "name": user_data.name,
         "token": token
@@ -280,29 +342,22 @@ async def process_session(request: Request, response: Response):
     name = oauth_data.get("name")
     picture = oauth_data.get("picture")
     session_token = oauth_data.get("session_token")
-    
-    # Check if user exists
-    existing_user = await db.users.find_one({"email": email}, {"_id": 0})
-    
-    if existing_user:
-        user_id = existing_user["user_id"]
-        # Update user info
-        await db.users.update_one(
-            {"user_id": user_id},
-            {"$set": {"name": name, "picture": picture}}
-        )
-    else:
-        # Create new user
-        user_id = f"user_{uuid.uuid4().hex[:12]}"
-        user_doc = {
+    if not isinstance(email, str) or not email.strip():
+        raise HTTPException(status_code=400, detail="Email required")
+
+    # Same claim as register: a refresh during sign-in must not create a second account.
+    user_id = f"user_{uuid.uuid4().hex[:12]}"
+    user, _created = await _upsert_user_by_email(
+        email,
+        {
             "user_id": user_id,
             "email": email,
-            "name": name,
-            "picture": picture,
             "cash_app_tag": None,
-            "created_at": datetime.now(timezone.utc).isoformat()
-        }
-        await db.users.insert_one(user_doc)
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        },
+        {"name": name, "picture": picture},
+    )
+    user_id = user["user_id"]
     
     # Store session
     session_doc = {
