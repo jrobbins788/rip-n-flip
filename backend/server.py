@@ -11,6 +11,7 @@ from services.db_guard import mongo_client_kwargs
 import os
 import json
 import logging
+import math
 import re
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict, EmailStr
@@ -1452,6 +1453,10 @@ async def create_listing(listing_data: ListingCreate, request: Request):
             detail="Marketplace selling is a Pro feature ($3.99/mo). New users get 10 days free — upgrade or wait out your trial."
         )
 
+    # Reject before insert. Pydantic accepts "NaN" and "Infinity", the row is
+    # saved, and the response encoder then fails — so does every later list.
+    _require_positive_price(listing_data.price)
+
     listing_id = f"listing_{uuid.uuid4().hex[:12]}"
     listing_doc = {
         "listing_id": listing_id,
@@ -1496,8 +1501,9 @@ async def listings_from_pull(payload: ListFromPullRequest, request: Request):
         raise HTTPException(status_code=403, detail="Not your pull")
     if pull.get("listed_listing_id"):
         raise HTTPException(status_code=400, detail="This pull is already listed")
-    if float(payload.price) <= 0:
-        raise HTTPException(status_code=400, detail="Price must be greater than zero")
+    # Before the pull is claimed. NaN passes `<= 0` and would publish a listing
+    # the marketplace cannot serialize.
+    _require_positive_price(payload.price)
 
     card = pull.get("card") or {}
     title_parts = []
@@ -1559,6 +1565,28 @@ async def listings_from_pull(payload: ListFromPullRequest, request: Request):
     return listing_doc
 
 
+def _finite_number(value: Any) -> Optional[float]:
+    """NaN and Infinity are not JSON. One stored price must not 500 the marketplace."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number):
+        return None
+    return number
+
+
+def _require_positive_price(value: Any) -> float:
+    number = _finite_number(value)
+    if number is None or number <= 0:
+        raise HTTPException(status_code=400, detail="Price must be greater than zero")
+    return number
+
+
+def _listing_can_be_sent(listing: dict) -> bool:
+    return _finite_number(listing.get("price")) is not None
+
+
 # ============== PREDICTOR TIER LIMITS ==============
 
 PREDICTOR_USAGE_WINDOW_HOURS = 24
@@ -1608,18 +1636,22 @@ async def get_listings(
     
     await _reconcile_checkout_holds()
     listings = await db.listings.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit).to_list(limit)
-    
+
+    serializable = []
     for listing in listings:
+        if not _listing_can_be_sent(listing):
+            continue
         if isinstance(listing.get("created_at"), str):
             listing["created_at"] = datetime.fromisoformat(listing["created_at"])
-    
-    return listings
+        serializable.append(listing)
+
+    return serializable
 
 @api_router.get("/listings/{listing_id}")
 async def get_listing(listing_id: str):
     await _reconcile_checkout_holds()
     listing = await db.listings.find_one({"listing_id": listing_id}, {"_id": 0})
-    if not listing:
+    if not listing or not _listing_can_be_sent(listing):
         raise HTTPException(status_code=404, detail="Listing not found")
     if isinstance(listing.get("created_at"), str):
         listing["created_at"] = datetime.fromisoformat(listing["created_at"])
@@ -1638,6 +1670,8 @@ async def update_listing(listing_id: str, listing_data: ListingCreate, request: 
         raise HTTPException(status_code=404, detail="Listing not found")
     if listing["user_id"] != user["user_id"]:
         raise HTTPException(status_code=403, detail="Not authorized")
+
+    _require_positive_price(listing_data.price)
 
     # A buyer may already be paying the price and card shown at checkout, or
     # the sale may already be the record of what they bought. Editing either
@@ -1715,10 +1749,14 @@ async def get_my_listings(request: Request):
     user = await require_auth(request)
     await _reconcile_checkout_holds()
     listings = await db.listings.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    serializable = []
     for listing in listings:
+        if not _listing_can_be_sent(listing):
+            continue
         if isinstance(listing.get("created_at"), str):
             listing["created_at"] = datetime.fromisoformat(listing["created_at"])
-    return listings
+        serializable.append(listing)
+    return serializable
 
 # ============== MESSAGING ROUTES ==============
 
@@ -1834,6 +1872,8 @@ async def create_checkout(checkout_data: CheckoutRequest, request: Request):
 
     if listing["status"] != "active":
         raise HTTPException(status_code=400, detail="Listing is not available")
+    # Do not claim a card whose price cannot be charged or serialized.
+    _require_positive_price(listing.get("price"))
 
     # Claim the listing before talking to Stripe. Two buyers used to both
     # pass the status check, both pay, and one card was sold twice.
@@ -2669,6 +2709,9 @@ async def trade_initiate(payload: TradeInitiate, request: Request):
         raise HTTPException(status_code=404, detail="Listing not found")
     if listing["user_id"] == user["user_id"]:
         raise HTTPException(status_code=400, detail="Cannot trade with yourself")
+    # A NaN price is claimed, then copied onto the trade. The card stays pending
+    # and every response that includes that amount fails to encode.
+    _require_positive_price(listing.get("price"))
 
     seller = await db.users.find_one({"user_id": listing["user_id"]}, {"_id": 0})
     if not seller:
@@ -3328,7 +3371,10 @@ async def admin_recent_activity(request: Request, limit: int = 20):
         activities.append({"type": "signup", "at": u.get("created_at"), "user": u.get("email"), "name": u.get("name")})
     # Recent listings
     async for l in db.listings.find({}, {"_id": 0, "title": 1, "price": 1, "seller_name": 1, "created_at": 1}).sort("created_at", -1).limit(5):
-        activities.append({"type": "listing", "at": l.get("created_at"), "title": l.get("title"), "price": l.get("price"), "seller": l.get("seller_name")})
+        price = _finite_number(l.get("price"))
+        if price is None:
+            continue
+        activities.append({"type": "listing", "at": l.get("created_at"), "title": l.get("title"), "price": price, "seller": l.get("seller_name")})
     # Recent trades
     async for t in db.trades.find({}, {"_id": 0, "listing_title": 1, "total_amount": 1, "buyer_name": 1, "seller_name": 1, "created_at": 1, "status": 1}).sort("created_at", -1).limit(5):
         activities.append({"type": "trade", "at": t.get("created_at"), "title": t.get("listing_title"), "amount": t.get("total_amount"), "buyer": t.get("buyer_name"), "seller": t.get("seller_name"), "status": t.get("status")})

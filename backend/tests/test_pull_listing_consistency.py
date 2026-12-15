@@ -233,6 +233,18 @@ def test_zero_price_is_rejected(db):
     assert "listed_listing_id" not in db.case_pulls.docs[0]
 
 
+@pytest.mark.parametrize("price", [float("nan"), float("inf"), float("-inf")])
+def test_nonfinite_price_is_rejected_before_the_pull_is_claimed(db, price):
+    db.case_pulls.docs.append(_pull())
+
+    with pytest.raises(HTTPException) as raised:
+        _run(server.listings_from_pull(server.ListFromPullRequest(pull_id="pull_1", price=price), None))
+
+    assert raised.value.status_code == 400
+    assert db.listings.docs == []
+    assert "listed_listing_id" not in db.case_pulls.docs[0]
+
+
 def test_deleting_a_listed_pull_removes_the_active_listing(db):
     db.case_pulls.docs.append(_pull(listed_listing_id="listing_live", status="listed"))
     db.listings.docs.append({"listing_id": "listing_live", "status": "active", "price": 40})
