@@ -204,6 +204,10 @@ class _Cursor:
     def __init__(self, docs: list):
         self.docs = docs
 
+    def skip(self, n: int):
+        self.docs = self.docs[n:]
+        return self
+
     def limit(self, n: int):
         self.docs = self.docs[:n]
         return self
@@ -369,6 +373,90 @@ async def test_reconcile_does_not_reopen_a_sold_listing():
 
     assert changed == []
     assert db.listings.docs[0]["status"] == "sold"
+
+
+def _seed_pending_checkout(db: _DB, listing_id: str, session_id: str, *, hours_ago=25):
+    created = _iso(-timedelta(hours=hours_ago))
+    db.listings.docs.append({
+        "listing_id": listing_id,
+        "status": "pending",
+        "pending_since": created,
+    })
+    db.payment_transactions.docs.append({
+        "session_id": session_id,
+        "listing_id": listing_id,
+        "payment_status": "pending",
+        "created_at": created,
+    })
+
+
+@pytest.mark.asyncio
+async def test_reconcile_sees_a_paid_session_after_fifty_earlier_checkouts():
+    """A long-lived listing can collect more than 50 checkout rows.
+
+    The paid session is the newest row. Truncating the lookup at 50 hides it,
+    and reconcile then puts a paid card back on sale.
+    """
+    db = _DB()
+    listing_id = "listing_many_holds"
+    created_old = _iso(-timedelta(hours=48))
+    db.listings.docs.append({
+        "listing_id": listing_id,
+        "status": "pending",
+        "pending_since": _iso(-timedelta(hours=25)),
+    })
+    for i in range(50):
+        db.payment_transactions.docs.append({
+            "session_id": f"cs_old_{i}",
+            "listing_id": listing_id,
+            "payment_status": "expired",
+            "created_at": created_old,
+        })
+    db.payment_transactions.docs.append({
+        "session_id": "cs_paid_latest",
+        "listing_id": listing_id,
+        "payment_status": "pending",
+        "created_at": _iso(-timedelta(hours=25)),
+    })
+
+    def retrieve(session_id):
+        if session_id == "cs_paid_latest":
+            return {"status": "complete", "payment_status": "paid"}
+        raise AssertionError(f"expired rows should not be re-fetched: {session_id}")
+
+    changed = await reconcile_abandoned_checkouts(db, retrieve, now=NOW)
+
+    assert changed == [listing_id]
+    assert db.listings.docs[0]["status"] == "sold"
+    assert db.payment_transactions.docs[-1]["payment_status"] == "paid"
+
+
+@pytest.mark.asyncio
+async def test_stuck_delayed_holds_do_not_block_later_abandoned_checkouts():
+    """Twenty Klarna holds that are still settling must not pin the reconcile batch.
+
+    Abandoned card checkouts behind that batch otherwise stay pending forever
+    and disappear from the marketplace.
+    """
+    db = _DB()
+    for i in range(20):
+        _seed_pending_checkout(db, f"listing_klarna_{i}", f"cs_klarna_{i}")
+    _seed_pending_checkout(db, "listing_abandoned", "cs_abandoned")
+
+    def retrieve(session_id):
+        if session_id.startswith("cs_klarna_"):
+            return {"status": "complete", "payment_status": "unpaid"}
+        if session_id == "cs_abandoned":
+            return {"status": "expired", "payment_status": "unpaid"}
+        raise AssertionError(session_id)
+
+    await reconcile_abandoned_checkouts(db, retrieve, now=NOW)
+    await reconcile_abandoned_checkouts(db, retrieve, now=NOW)
+
+    abandoned = next(doc for doc in db.listings.docs if doc["listing_id"] == "listing_abandoned")
+    assert abandoned["status"] == "active"
+    klarna = next(doc for doc in db.listings.docs if doc["listing_id"] == "listing_klarna_0")
+    assert klarna["status"] == "pending"
 
 
 # --- route guards (import server only for these) ---

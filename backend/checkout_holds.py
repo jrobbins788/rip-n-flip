@@ -18,9 +18,33 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional, Sequence
 
 CHECKOUT_HOLD = timedelta(hours=24)
+# Recheck a still-settling delayed payment without letting it pin the batch.
+_DELAYED_RECHECK = timedelta(hours=1)
+_TXN_PAGE = 200
 
 # Stripe session statuses that can no longer be paid.
 _TERMINAL_UNPAID = frozenset({"expired", "failed"})
+
+
+def _due_for_recheck(now_iso: str) -> dict:
+    return {"$or": [
+        {"hold_recheck_after": {"$exists": False}},
+        {"hold_recheck_after": None},
+        {"hold_recheck_after": {"$lte": now_iso}},
+    ]}
+
+
+async def _load_all(collection, query: dict, projection: Optional[dict] = None) -> list:
+    """Read every matching document. A fixed cap can hide a later paid session."""
+    docs: list = []
+    skip = 0
+    while True:
+        cursor = collection.find(query, projection).skip(skip).limit(_TXN_PAGE)
+        batch = await cursor.to_list(_TXN_PAGE)
+        docs.extend(batch)
+        if len(batch) < _TXN_PAGE:
+            return docs
+        skip += _TXN_PAGE
 
 
 def _parse_iso(value: Optional[str]) -> Optional[datetime]:
@@ -157,11 +181,7 @@ async def reconcile_abandoned_checkouts(db, retrieve_session, now: Optional[date
                     {"type": {"$exists": False}},
                     {"type": {"$ne": "subscription"}},
                 ]},
-                {"$or": [
-                    {"hold_recheck_after": {"$exists": False}},
-                    {"hold_recheck_after": None},
-                    {"hold_recheck_after": {"$lte": now_iso}},
-                ]},
+                _due_for_recheck(now_iso),
             ],
         },
         {"_id": 0, "listing_id": 1, "session_id": 1},
@@ -177,7 +197,11 @@ async def reconcile_abandoned_checkouts(db, retrieve_session, now: Optional[date
             listing_ids.append(listing_id)
 
     orphan_cursor = db.listings.find(
-        {"status": "pending", "pending_since": {"$lt": cutoff_iso}},
+        {
+            "status": "pending",
+            "pending_since": {"$lt": cutoff_iso},
+            **_due_for_recheck(now_iso),
+        },
         {"_id": 0, "listing_id": 1},
     ).limit(20)
     for listing in await orphan_cursor.to_list(20):
@@ -204,10 +228,11 @@ async def reconcile_abandoned_checkouts(db, retrieve_session, now: Optional[date
                 )
             continue
 
-        txns = await db.payment_transactions.find(
+        txns = await _load_all(
+            db.payment_transactions,
             {"listing_id": listing_id},
             {"_id": 0},
-        ).to_list(50)
+        )
         trade = await db.trades.find_one(
             {"listing_id": listing_id, "status": {"$in": ["awaiting_payment", "paid"]}},
             {"_id": 0, "trade_id": 1},
@@ -245,7 +270,7 @@ async def reconcile_abandoned_checkouts(db, retrieve_session, now: Optional[date
         if decision == "sold":
             result = await db.listings.update_one(
                 {"listing_id": listing_id, "status": "pending"},
-                {"$set": {"status": "sold"}, "$unset": {"pending_since": ""}},
+                {"$set": {"status": "sold"}, "$unset": {"pending_since": "", "hold_recheck_after": ""}},
             )
             for session_id, (_session_status, payment_status) in session_states.items():
                 if payment_status == "paid":
@@ -260,7 +285,7 @@ async def reconcile_abandoned_checkouts(db, retrieve_session, now: Optional[date
         if decision == "active":
             result = await db.listings.update_one(
                 {"listing_id": listing_id, "status": "pending"},
-                {"$set": {"status": "active"}, "$unset": {"pending_since": ""}},
+                {"$set": {"status": "active"}, "$unset": {"pending_since": "", "hold_recheck_after": ""}},
             )
             if getattr(result, "modified_count", 0):
                 changed.append(listing_id)
@@ -293,4 +318,21 @@ async def reconcile_abandoned_checkouts(db, retrieve_session, now: Optional[date
                 {"listing_id": listing_id, "payment_status": {"$nin": ["paid", "expired", "failed"]}},
                 {"$set": {"hold_recheck_after": (now + timedelta(hours=24)).isoformat()}},
             )
+        # Complete-but-unpaid delayed methods, and Stripe lookup failures, used
+        # to stay eligible forever. Twenty of those filled both batches, so a
+        # later abandoned checkout never came back on sale.
+        delayed_iso = (now + (timedelta(hours=24) if trade is not None else _DELAYED_RECHECK)).isoformat()
+        await db.payment_transactions.update_many(
+            {
+                "listing_id": listing_id,
+                "session_id": {"$type": "string"},
+                "payment_status": {"$nin": ["paid", "expired", "failed"]},
+                **_due_for_recheck(now_iso),
+            },
+            {"$set": {"hold_recheck_after": delayed_iso}},
+        )
+        await db.listings.update_one(
+            {"listing_id": listing_id, "status": "pending"},
+            {"$set": {"hold_recheck_after": delayed_iso}},
+        )
     return changed
