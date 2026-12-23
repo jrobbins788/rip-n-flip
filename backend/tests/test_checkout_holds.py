@@ -129,6 +129,17 @@ def test_orphaned_claim_older_than_hold_is_released():
     assert decision == "active"
 
 
+def test_orphaned_trade_claim_is_kept_while_the_trade_is_open():
+    decision = decide_pending_listing(
+        pending_since=_iso(-timedelta(hours=25)),
+        transactions=[],
+        session_states={},
+        has_open_trade=True,
+        now=NOW,
+    )
+    assert decision == "pending"
+
+
 def test_fresh_claim_without_a_transaction_is_kept():
     decision = decide_pending_listing(
         pending_since=_iso(-timedelta(seconds=5)),
