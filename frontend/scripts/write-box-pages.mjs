@@ -262,13 +262,40 @@ function assertPng(file) {
 
 let ogStepRan = false;
 
+function ogCardNames() {
+  return ["site.png", ...FEATURED_BOXES.map((box) => `${box.slug}.png`)];
+}
+
+function ogCardsReady(ogDir) {
+  return ogCardNames().every((name) => {
+    const file = path.join(ogDir, name);
+    if (!fs.existsSync(file)) return false;
+    try {
+      assertPng(file);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
 function generateOgOnce() {
   if (ogStepRan) throw new Error("Open Graph images ran twice in one build");
   ogStepRan = true;
   const ogDir = path.join(publicDir, "og");
-  execFileSync("python3", [path.join(frontendRoot, "scripts", "og_cards.py"), ogDir], {
-    stdio: "inherit",
-  });
+  // Committed cards are already 1200x630. Use them as-is so the production build
+  // does not need Python, Pillow, or the local font files.
+  if (ogCardsReady(ogDir)) {
+    console.log("og images: using committed 1200x630 cards");
+    return;
+  }
+  try {
+    execFileSync("python3", [path.join(frontendRoot, "scripts", "og_cards.py"), ogDir], {
+      stdio: "inherit",
+    });
+  } catch (error) {
+    throw new Error(`Open Graph images are missing or the wrong size, and python3 could not write them: ${error.message}`);
+  }
 }
 
 function assertShell(html) {
@@ -288,7 +315,7 @@ function writeAssets() {
   assertFooter(indexHtml);
   const ogDir = path.join(publicDir, "og");
   generateOgOnce();
-  for (const name of ["site.png", ...FEATURED_BOXES.map((box) => `${box.slug}.png`)]) {
+  for (const name of ogCardNames()) {
     assertPng(path.join(ogDir, name));
   }
   const xml = buildSitemap(routes, lastmodMap());
