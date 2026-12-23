@@ -26,6 +26,7 @@ import PublicGallery from "./pages/PublicGallery";
 import PublicBinder from "./pages/PublicBinder";
 import BoxesIndex from "./pages/BoxesIndex";
 import BoxDetail from "./pages/BoxDetail";
+import { routes } from "./routes";
 
 // Components
 import FanaticBot from "./components/FanaticBot";
@@ -33,6 +34,31 @@ import DethroneBanner from "./components/DethroneBanner";
 
 // Context
 import { AuthProvider } from "./context/AuthContext";
+
+const routeElements = {
+  home: <Landing />,
+  hub: <KnowledgeHub />,
+  terminology: <Terminology />,
+  packs: <PackFinder />,
+  marketplace: <Marketplace />,
+  listing: <ListingDetail />,
+  sell: <CreateListing />,
+  vault: <Profile />,
+  login: <Login />,
+  register: <Register />,
+  authCallback: <AuthCallback />,
+  paymentSuccess: <PaymentSuccess />,
+  chat: <FanaticChat />,
+  analyzer: <Analyzer />,
+  boxes: <BoxesIndex />,
+  box: <BoxDetail />,
+  predictor: <Predictor />,
+  admin: <Admin />,
+  adminLogin: <AdminLogin />,
+  case: <DisplayCase />,
+  binders: <PublicGallery />,
+  binder: <PublicBinder />,
+};
 
 function AppRouter() {
   const location = useLocation();
@@ -44,28 +70,9 @@ function AppRouter() {
   
   return (
     <Routes>
-      <Route path="/" element={<Landing />} />
-      <Route path="/hub" element={<KnowledgeHub />} />
-      <Route path="/terminology" element={<Terminology />} />
-      <Route path="/packs" element={<PackFinder />} />
-      <Route path="/marketplace" element={<Marketplace />} />
-      <Route path="/marketplace/:id" element={<ListingDetail />} />
-      <Route path="/sell" element={<CreateListing />} />
-      <Route path="/vault" element={<Profile />} />
-      <Route path="/login" element={<Login />} />
-      <Route path="/register" element={<Register />} />
-      <Route path="/auth/callback" element={<AuthCallback />} />
-      <Route path="/payment-success" element={<PaymentSuccess />} />
-      <Route path="/chat" element={<FanaticChat />} />
-      <Route path="/analyzer" element={<Analyzer />} />
-      <Route path="/boxes" element={<BoxesIndex />} />
-      <Route path="/box/:slug" element={<BoxDetail />} />
-      <Route path="/predictor" element={<Predictor />} />
-      <Route path="/admin" element={<Admin />} />
-      <Route path="/admin/login" element={<AdminLogin />} />
-      <Route path="/case" element={<DisplayCase />} />
-      <Route path="/binders" element={<PublicGallery />} />
-      <Route path="/binders/:userId" element={<PublicBinder />} />
+      {routes.map((route) => (
+        <Route key={route.id} path={route.path} element={routeElements[route.id]} />
+      ))}
     </Routes>
   );
 }

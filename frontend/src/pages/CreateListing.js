@@ -16,6 +16,7 @@ import {
 import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
 import { Plus, Upload, X, DollarSign } from 'lucide-react';
+import usePageMeta from '../hooks/usePageMeta';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
@@ -26,6 +27,12 @@ const CONDITIONS = ['Mint', 'Near Mint', 'Excellent', 'Good', 'Fair'];
 const BRANDS = ['Panini Prizm', 'Topps Chrome', 'Bowman Chrome', 'National Treasures', 'Select', 'Mosaic', 'Donruss', 'Upper Deck', 'SP Authentic', 'Other'];
 
 export default function CreateListing() {
+  usePageMeta({
+    title: "Sell a card — Rip N' Flip",
+    description: "Create a marketplace listing.",
+    path: "/sell",
+    robots: "noindex",
+  });
   const navigate = useNavigate();
   const { user, loading: authLoading } = useAuth();
   const [loading, setLoading] = useState(false);

@@ -12,11 +12,18 @@ import {
   Edit2, Trash2, RefreshCcw, ShoppingBag, DollarSign, Crown
 } from 'lucide-react';
 import SubscriptionPanel from '../components/SubscriptionPanel';
+import usePageMeta from '../hooks/usePageMeta';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
 
 export default function Profile() {
+  usePageMeta({
+    title: "Vault — Rip N' Flip",
+    description: "Your listings, messages, and account.",
+    path: "/vault",
+    robots: "noindex",
+  });
   const navigate = useNavigate();
   const { user, loading: authLoading, updateProfile, logout } = useAuth();
   const [listings, setListings] = useState([]);

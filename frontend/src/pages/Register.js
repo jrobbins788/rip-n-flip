@@ -6,8 +6,15 @@ import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
 import { Zap, Mail, Lock, User, ArrowLeft } from 'lucide-react';
+import usePageMeta from '../hooks/usePageMeta';
 
 export default function Register() {
+  usePageMeta({
+    title: "Create account — Rip N' Flip",
+    description: "Create a Rip N' Flip account.",
+    path: "/register",
+    robots: "noindex",
+  });
   const navigate = useNavigate();
   const { register, loginWithGoogle, user } = useAuth();
   const [name, setName] = useState('');

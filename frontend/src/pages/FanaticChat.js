@@ -2,10 +2,17 @@ import { useEffect, useState } from 'react';
 import axios from 'axios';
 import Navbar from '../components/Navbar';
 import { Zap, AlertCircle, CheckCircle2 } from 'lucide-react';
+import usePageMeta from '../hooks/usePageMeta';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 export default function FanaticChat() {
+  usePageMeta({
+    title: "Ask the Fanatic — Rip N' Flip",
+    description: "Chat with the Fanatic.",
+    path: "/chat",
+    robots: "noindex",
+  });
   const [health, setHealth] = useState(null);
 
   useEffect(() => {

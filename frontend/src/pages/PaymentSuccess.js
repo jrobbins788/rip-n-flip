@@ -3,11 +3,18 @@ import { Link, useSearchParams } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import { Button } from '@/components/ui/button';
 import { CheckCircle, XCircle, Loader2, ShoppingBag, ArrowRight } from 'lucide-react';
+import usePageMeta from '../hooks/usePageMeta';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 const API = `${BACKEND_URL}/api`;
 
 export default function PaymentSuccess() {
+  usePageMeta({
+    title: "Payment — Rip N' Flip",
+    description: "Payment result.",
+    path: "/payment-success",
+    robots: "noindex",
+  });
   const [searchParams] = useSearchParams();
   const [status, setStatus] = useState('loading'); // loading, success, failed
   const [paymentData, setPaymentData] = useState(null);

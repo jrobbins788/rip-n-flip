@@ -1,6 +1,4 @@
-# https://www.robotstxt.org/robotstxt.html
 User-agent: *
 Allow: /
 Disallow: /admin
-Disallow: /api/
 Sitemap: https://www.ripnflipapp.com/sitemap.xml
