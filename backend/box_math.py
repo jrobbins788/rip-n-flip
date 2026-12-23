@@ -24,15 +24,15 @@ def pack_cost_source_text(source: str | None, data_source: str | None) -> str:
             "so a missing price does not force a TRASH rating."
         )
     if data_source == "ebay_active_proxy":
-        return "eBay Browse API active listings, used in place of sold prices"
+        return "Current listings, used in place of sold prices"
     labels = {
-        "sold": "eBay sold comps",
-        "active": "eBay active listings",
-        "cached_sold": "Cached eBay sold comps, 7 days old or newer",
-        "cached_active": "Cached eBay active listings, 7 days old or newer",
+        "sold": "Recent sold comps",
+        "active": "Current listings",
+        "cached_sold": "Saved comps, 7 days old or newer",
+        "cached_active": "Saved listings, 7 days old or newer",
         "last_known": "Last saved sealed average, older than the 7-day cache",
     }
-    return labels.get(source or "", source or "Unknown source")
+    return labels.get(source or "", "Saved sealed average")
 
 
 def live_overlay_from_verdict(verdict: dict, hit_rates: dict | None) -> dict:

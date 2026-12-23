@@ -18,9 +18,10 @@ const sportColors = {
 };
 
 const verdictStyle = {
-  DUB:   { color: '#39FF14', icon: <Trophy className="w-12 h-12" />, sub: 'BUY THE WAX' },
-  MID:   { color: '#FACC15', icon: <Sparkles className="w-12 h-12" />, sub: 'RIP FOR FUN' },
-  TRASH: { color: '#FF3939', icon: <Skull className="w-12 h-12" />, sub: 'SAVE YOUR CASH' },
+  DUB:   { color: '#39FF14', icon: <Trophy className="w-12 h-12" />, sub: 'SEALED ABOVE MSRP' },
+  MID:   { color: '#FACC15', icon: <Sparkles className="w-12 h-12" />, sub: 'SEALED NEAR MSRP' },
+  TRASH: { color: '#FF3939', icon: <Skull className="w-12 h-12" />, sub: 'SEALED BELOW MSRP' },
+  'No market data yet': { color: '#E5E7EB', icon: <Brain className="w-12 h-12" />, sub: 'SEALED COMP NEEDED' },
 };
 
 export default function Analyzer() {
@@ -201,7 +202,9 @@ export default function Analyzer() {
 
 function AnalysisResult({ data }) {
   const v = data.verdict;
-  const style = verdictStyle[v.rating] || verdictStyle.MID;
+  const style = verdictStyle[v.rating] || verdictStyle['No market data yet'];
+  const ratingSlug = String(v.rating || '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const longRating = String(v.rating || '').length > 8;
   const market = data.live_market;
   const sportClass = sportColors[data.pack.sport] || 'border-white/20 bg-white/5 text-white/80';
 
@@ -211,7 +214,7 @@ function AnalysisResult({ data }) {
       <div
         className="relative overflow-hidden border-2 p-6 sm:p-10"
         style={{ borderColor: style.color, background: `linear-gradient(135deg, ${style.color}11, #0a0a0a 60%)` }}
-        data-testid={`verdict-${v.rating.toLowerCase()}`}
+        data-testid={`verdict-${ratingSlug}`}
       >
         <div className="absolute top-0 right-0 w-72 h-72 rounded-full blur-[100px] opacity-20" style={{ background: style.color }} />
         <div className="relative z-10 grid grid-cols-1 lg:grid-cols-3 gap-6 items-center">
@@ -231,13 +234,13 @@ function AnalysisResult({ data }) {
                  style={{ borderColor: style.color, color: style.color }}>
               {style.icon}
             </div>
-            <div className="font-heading text-5xl sm:text-7xl font-black uppercase tracking-tight" style={{ color: style.color }}>
+            <div className={`font-heading font-black uppercase tracking-tight ${longRating ? 'text-3xl sm:text-4xl' : 'text-5xl sm:text-7xl'}`} style={{ color: style.color }}>
               {v.rating}
             </div>
             <div className="font-mono text-xs text-white/60 tracking-widest mt-1">{style.sub}</div>
             {v.expected_pull_value !== undefined && (
               <div className="mt-3 inline-flex flex-col gap-0.5 items-center bg-black/40 px-3 py-2 font-mono text-[11px] text-white/70">
-                <span>Expected: <span style={{ color: style.color }} className="font-bold">${v.expected_pull_value}</span></span>
+                <span>Top 4 chase EV: <span style={{ color: style.color }} className="font-bold">${v.top4_chase_ev ?? v.expected_pull_value}</span></span>
                 <span>Pack cost: <span className="text-white">${v.pack_cost}</span> <span className="text-white/40 text-[9px]">({v.pack_cost_source})</span></span>
               </div>
             )}

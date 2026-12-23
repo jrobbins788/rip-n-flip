@@ -9,11 +9,12 @@ const ratingColor = {
   DUB: "#39FF14",
   MID: "#FACC15",
   TRASH: "#FF3939",
+  "No market data yet": "#E5E7EB",
 };
 
 function basisCopy(ledger) {
   if (ledger.basis === "catalog") {
-    return "This pass uses the catalog. Checklist odds and chase ranges have no observation date. A sealed comp replaces the MSRP fallback when the price service returns one.";
+    return "This pass uses the catalog. Checklist odds and chase ranges have no observation date. With no sealed comp the box is not rated. A rating compares sealed market demand with MSRP.";
   }
   if (ledger.packCostSource === "msrp_fallback") {
     return "The price service answered and still had no sealed comp, so market performance stays at 1.00×. Chase rows use a live value only when one came back.";
@@ -33,6 +34,7 @@ export default function BoxDetail() {
       ? `Full score math for ${box.name}: every input, its source, its date, and the verdict.`
       : "That box is not on the index.",
     path: `/box/${slug || ""}`,
+    image: box ? `/og/${box.slug}.png` : undefined,
   });
 
   useEffect(() => {

@@ -157,7 +157,7 @@ class TestVerdictMath:
             print(f"⚠ pack_cost_source='{pack_cost_source}', skipping msrp_fallback test")
     
     def test_verdict_not_trash_on_neutral_baseline(self):
-        """With no data (msrp_fallback, no community pulls), verdict should be MID, not TRASH."""
+        """With no sealed comp, the verdict is No market data yet, not a DUB, MID, or TRASH."""
         response = requests.get(f"{BASE_URL}/api/analyzer/{TEST_PACK_ID}")
         assert response.status_code == 200
         data = response.json()
@@ -170,10 +170,9 @@ class TestVerdictMath:
         
         # If on msrp_fallback with neutral market_perf=1.0, final_score should be ~1.0
         if pack_cost_source == "msrp_fallback" and intel.get("market_perf") == 1.0:
-            # final_score >= 0.70 should be MID, not TRASH
-            assert final_score >= 0.70, f"final_score {final_score} should be >= 0.70 for MID"
-            assert rating in ["MID", "DUB"], f"Expected MID or DUB on neutral baseline, got {rating}"
-            print(f"✓ Verdict is '{rating}' (not TRASH) with final_score={final_score} on neutral baseline")
+            assert final_score >= 0.70, f"final_score {final_score} should stay neutral without a sealed comp"
+            assert rating == "No market data yet", f"Expected No market data yet without a sealed comp, got {rating}"
+            print(f"✓ Verdict is '{rating}' with final_score={final_score} on a missing sealed comp")
     
     def test_verdict_thresholds(self):
         """Verify verdict thresholds: DUB >= 1.05, MID >= 0.70, TRASH < 0.70."""
@@ -186,8 +185,10 @@ class TestVerdictMath:
         final_score = intel.get("final_score")
         rating = verdict.get("rating")
         
-        # Verify rating matches final_score thresholds
-        if final_score >= 1.05:
+        # No sealed comp is not rated from the score. Otherwise the thresholds apply.
+        if verdict.get("pack_cost_source") == "msrp_fallback":
+            assert rating == "No market data yet", f"Expected No market data yet without a sealed comp, got {rating}"
+        elif final_score >= 1.05:
             assert rating == "DUB", f"final_score {final_score} >= 1.05 should be DUB, got {rating}"
         elif final_score >= 0.70:
             assert rating == "MID", f"final_score {final_score} >= 0.70 should be MID, got {rating}"

@@ -28,14 +28,14 @@ class LiveOverlayTests(unittest.TestCase):
                 {
                     "name": "Wembanyama Prizm RC",
                     "value_used": 400,
-                    "source_label": "eBay Browse API active listings, used in place of sold prices",
+                    "source_label": "Current listings",
                     "observed_at": "2026-06-05T15:04:00+00:00",
                     "data_source": "ebay_sold",
                 },
                 {
                     "name": "Edwards Choice Prizm",
                     "value_used": 500,
-                    "source_label": "Midpoint of the catalog value range $200-800",
+                    "source_label": "Catalog range, middle",
                     "observed_at": None,
                     "data_source": "estimated",
                 },
@@ -48,7 +48,7 @@ class LiveOverlayTests(unittest.TestCase):
         )
         self.assertEqual(
             live["pack_cost_source_text"],
-            "eBay Browse API active listings, used in place of sold prices",
+            "Current listings, used in place of sold prices",
         )
         self.assertEqual(live["pack_cost_observed_at"], "2026-06-05T15:00:00+00:00")
         self.assertEqual(len(live["chase"]), 2)

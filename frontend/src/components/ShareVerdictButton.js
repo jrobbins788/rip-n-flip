@@ -9,6 +9,7 @@ const VERDICT_COLORS = {
   DUB: '#39FF14',
   MID: '#FACC15',
   TRASH: '#FF3939',
+  'No market data yet': '#E5E7EB',
 };
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -53,7 +54,7 @@ function wrapText(ctx, text, maxWidth) {
  * Builds a 1080×1350 neon verdict card entirely in-browser (no engine internals).
  */
 async function buildVerdictCard({ packName, rating, packCost, expectedValue, summary, packId }) {
-  const color = VERDICT_COLORS[rating] || VERDICT_COLORS.MID;
+  const color = VERDICT_COLORS[rating] || VERDICT_COLORS['No market data yet'];
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
@@ -131,15 +132,16 @@ async function buildVerdictCard({ packName, rating, packCost, expectedValue, sum
   ctx.fillStyle = color;
   ctx.shadowColor = color;
   ctx.shadowBlur = 48;
-  ctx.font = '900 180px Orbitron, system-ui, sans-serif';
+  const ratingText = String(rating || 'No market data yet').toUpperCase();
+  ctx.font = ratingText.length > 8 ? '900 64px Orbitron, system-ui, sans-serif' : '900 180px Orbitron, system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(String(rating || 'MID').toUpperCase(), W / 2, 620);
+  ctx.fillText(ratingText, W / 2, 620);
   ctx.restore();
 
   // Price rows
   const rows = [
     ['PACK COST', packCost != null ? `$${Number(packCost).toFixed(0)}` : '—'],
-    ['EXPECTED PULL', expectedValue != null ? `$${Number(expectedValue).toFixed(0)}` : '—'],
+    ['TOP 4 CHASE EV', expectedValue != null ? `$${Number(expectedValue).toFixed(0)}` : '—'],
   ];
   let rowY = 720;
   for (const [label, value] of rows) {
@@ -198,7 +200,7 @@ export default function ShareVerdictButton({ analysis }) {
   const pack = analysis?.pack || {};
   const verdict = analysis?.verdict || {};
   const packId = pack.pack_id || analysis?.pack_id;
-  const rating = verdict.rating || 'MID';
+  const rating = verdict.rating || 'No market data yet';
 
   const ensureCard = useCallback(async () => {
     const canvas = await buildVerdictCard({
@@ -211,7 +213,7 @@ export default function ShareVerdictButton({ analysis }) {
     });
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
     lastBlob.current = blob;
-    return { canvas, blob, file: new File([blob], `rip-n-flip-${rating.toLowerCase()}.png`, { type: 'image/png' }) };
+    return { canvas, blob, file: new File([blob], `rip-n-flip-${String(rating).toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`, { type: 'image/png' }) };
   }, [pack.name, packId, rating, verdict.expected_pull_value, verdict.pack_cost, verdict.summary]);
 
   const onShare = async () => {
@@ -273,7 +275,7 @@ export default function ShareVerdictButton({ analysis }) {
     }
   };
 
-  const color = VERDICT_COLORS[rating] || VERDICT_COLORS.MID;
+  const color = VERDICT_COLORS[rating] || VERDICT_COLORS['No market data yet'];
 
   return (
     <div className="flex flex-col sm:flex-row gap-2" data-testid="share-verdict">
