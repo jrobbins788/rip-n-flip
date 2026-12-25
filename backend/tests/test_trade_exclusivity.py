@@ -259,7 +259,58 @@ def test_failed_trade_insert_releases_the_claim():
     import asyncio
     asyncio.run(scenario())
     assert listings.docs[0]["status"] == "active"
+    assert "pending_since" not in listings.docs[0]
     assert trades.docs == []
+
+
+def test_failed_read_after_claim_releases_the_listing():
+    """A crash or DB error after the claim used to leave the card pending forever.
+
+    Trade claims did not stamp pending_since, and the insert rollback did not
+    run if the failure happened while building the trade. Reconcile never saw
+    the listing, so it disappeared from the marketplace.
+    """
+    listings = FakeCollection([_listing()])
+    trades = FakeCollection()
+    db = FakeDb(listings, trades, _users())
+    original_find = listings.find_one
+    reads = {"n": 0}
+
+    async def find_one(query, projection=None):
+        reads["n"] += 1
+        if reads["n"] > 1:
+            raise RuntimeError("listing read failed")
+        return await original_find(query, projection)
+
+    listings.find_one = find_one
+
+    async def scenario():
+        _use(db, _buyer("buyer_a", "Buyer A"))
+        with pytest.raises(RuntimeError):
+            await _initiate("buyer_a", "Buyer A")
+
+    import asyncio
+    asyncio.run(scenario())
+    assert listings.docs[0]["status"] == "active"
+    assert "pending_claim" not in listings.docs[0]
+    assert "pending_since" not in listings.docs[0]
+    assert trades.docs == []
+
+
+def test_successful_trade_stamps_pending_since_for_reconcile():
+    listings = FakeCollection([_listing()])
+    db = FakeDb(listings, FakeCollection(), _users())
+
+    async def scenario():
+        _use(db, _buyer("buyer_a", "Buyer A"))
+        return await _initiate("buyer_a", "Buyer A")
+
+    import asyncio
+    trade = asyncio.run(scenario())
+    assert trade["status"] == "awaiting_payment"
+    assert listings.docs[0]["status"] == "pending"
+    assert listings.docs[0].get("pending_since")
+    assert listings.docs[0].get("pending_claim")
 
 
 def test_delete_rejects_a_pending_listing_a_buyer_already_claimed():

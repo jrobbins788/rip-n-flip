@@ -124,7 +124,8 @@ def decide_pending_listing(
 
     claimed_at = _parse_iso(pending_since)
     if claimed_at is not None and claimed_at <= cutoff:
-        # Claimed for checkout, then the process died before writing a transaction.
+        # Claimed for checkout or a Cash App trade, then the process died
+        # before writing the payment transaction or trade row.
         return "active"
     return "pending"
 

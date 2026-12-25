@@ -2758,49 +2758,63 @@ async def trade_initiate(payload: TradeInitiate, request: Request):
     # Two buyers can both read status=active before either write lands.
     # Only a conditional claim may take the card off the market. pending_claim
     # changes on every attempt, so a second writer cannot look like a no-op.
+    # pending_since lets abandoned-checkout reconcile put the card back on sale
+    # if this process dies before the trade row is written. Trade claims used
+    # to omit it, so that safety net never saw the listing.
+    pending_claim = uuid.uuid4().hex
+    pending_since = datetime.now(timezone.utc).isoformat()
     claim = await db.listings.update_one(
         {"listing_id": payload.listing_id, "status": "active"},
-        {"$set": {"status": "pending", "pending_claim": uuid.uuid4().hex}},
+        {"$set": {
+            "status": "pending",
+            "pending_claim": pending_claim,
+            "pending_since": pending_since,
+        }},
     )
     if claim.modified_count != 1:
         raise HTTPException(status_code=400, detail="Listing not available")
 
-    fresh = await db.listings.find_one({"listing_id": payload.listing_id}, {"_id": 0})
-    if fresh:
-        listing = fresh
-
-    base_price = float(listing["price"])
-    platform_fee = round(base_price * (PLATFORM_FEE_PERCENT / 100), 2)
-    total = round(base_price + platform_fee, 2)
-    # Cash App deep link format: https://cash.app/$tag/<amount>
-    cashapp_url = f"https://cash.app/${seller_tag}/{total:.2f}"
-
-    trade_id = f"trade_{uuid.uuid4().hex[:12]}"
-    now_iso = datetime.now(timezone.utc).isoformat()
-    trade_doc = {
-        "trade_id": trade_id,
-        "listing_id": payload.listing_id,
-        "listing_title": listing["title"],
-        "buyer_id": user["user_id"],
-        "buyer_name": user["name"],
-        "seller_id": listing["user_id"],
-        "seller_name": listing["seller_name"],
-        "seller_cash_app_tag": seller_tag,
-        "base_price": base_price,
-        "platform_fee": platform_fee,
-        "total_amount": total,
-        "cashapp_url": cashapp_url,
-        "buyer_note": payload.note,
-        "status": "awaiting_payment",  # awaiting_payment -> paid -> confirmed -> completed | canceled
-        "created_at": now_iso,
-        "updated_at": now_iso,
-    }
     try:
+        fresh = await db.listings.find_one({"listing_id": payload.listing_id}, {"_id": 0})
+        if fresh:
+            listing = fresh
+
+        base_price = float(listing["price"])
+        platform_fee = round(base_price * (PLATFORM_FEE_PERCENT / 100), 2)
+        total = round(base_price + platform_fee, 2)
+        # Cash App deep link format: https://cash.app/$tag/<amount>
+        cashapp_url = f"https://cash.app/${seller_tag}/{total:.2f}"
+
+        trade_id = f"trade_{uuid.uuid4().hex[:12]}"
+        now_iso = datetime.now(timezone.utc).isoformat()
+        trade_doc = {
+            "trade_id": trade_id,
+            "listing_id": payload.listing_id,
+            "listing_title": listing["title"],
+            "buyer_id": user["user_id"],
+            "buyer_name": user["name"],
+            "seller_id": listing["user_id"],
+            "seller_name": listing["seller_name"],
+            "seller_cash_app_tag": seller_tag,
+            "base_price": base_price,
+            "platform_fee": platform_fee,
+            "total_amount": total,
+            "cashapp_url": cashapp_url,
+            "buyer_note": payload.note,
+            "status": "awaiting_payment",  # awaiting_payment -> paid -> confirmed -> completed | canceled
+            "created_at": now_iso,
+            "updated_at": now_iso,
+        }
         await db.trades.insert_one(dict(trade_doc))
     except Exception:
+        # Release only this claim. A later checkout or trade may already own the card.
         await db.listings.update_one(
-            {"listing_id": payload.listing_id, "status": "pending"},
-            {"$set": {"status": "active"}, "$unset": {"pending_claim": ""}},
+            {
+                "listing_id": payload.listing_id,
+                "status": "pending",
+                "pending_claim": pending_claim,
+            },
+            {"$set": {"status": "active"}, "$unset": {"pending_claim": "", "pending_since": ""}},
         )
         raise
 
@@ -2847,7 +2861,7 @@ async def trade_confirm(trade_id: str, request: Request):
         raise HTTPException(status_code=400, detail=f"Can't confirm — status: {trade['status']}")
     sale = await db.listings.update_one(
         {"listing_id": trade["listing_id"], "status": {"$in": ["pending", "active"]}},
-        {"$set": {"status": "sold"}},
+        {"$set": {"status": "sold"}, "$unset": {"pending_since": "", "pending_claim": ""}},
     )
     if sale.modified_count != 1:
         # Another trade already sold this card. Don't leave this buyer thinking they won it.
@@ -2889,7 +2903,7 @@ async def trade_cancel(trade_id: str, request: Request):
     if not other_open:
         await db.listings.update_one(
             {"listing_id": trade["listing_id"], "status": "pending"},
-            {"$set": {"status": "active"}, "$unset": {"pending_claim": ""}},
+            {"$set": {"status": "active"}, "$unset": {"pending_claim": "", "pending_since": ""}},
         )
     return {"trade_id": trade_id, "status": "canceled"}
 
