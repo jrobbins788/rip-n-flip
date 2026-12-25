@@ -6,8 +6,15 @@ import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
 import { useAuth } from '../context/AuthContext';
 import { Zap, Mail, Lock, ArrowLeft } from 'lucide-react';
+import usePageMeta from '../hooks/usePageMeta';
 
 export default function Login() {
+  usePageMeta({
+    title: "Log in — Rip N' Flip",
+    description: "Log in to Rip N' Flip.",
+    path: "/login",
+    robots: "noindex",
+  });
   const navigate = useNavigate();
   const { login, loginWithGoogle, user } = useAuth();
   const [email, setEmail] = useState('');

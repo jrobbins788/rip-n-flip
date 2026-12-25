@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import axios from 'axios';
 import { TrendingUp, Flame, ArrowUpRight, Loader2, Zap } from 'lucide-react';
+import { boxPath } from '../lib/boxMath';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
@@ -83,7 +84,7 @@ export default function HotPacksFeed() {
               const sportClass = sportColors[p.sport] || 'border-white/20 bg-white/5 text-white/80';
               return (
                 <Link
-                  to={`/analyzer?pack=${p.pack_id}`}
+                  to={boxPath(p.pack_id)}
                   key={p.pack_id}
                   data-testid={`hot-pack-${p.pack_id}`}
                   className="group relative bg-[#0a0a0a] border border-[#27272a] p-5 hover:border-[#FF0099] transition-all overflow-hidden"

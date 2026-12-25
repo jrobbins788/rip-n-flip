@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import ShareVerdictButton from '../components/ShareVerdictButton';
 import { Brain, ArrowLeft, TrendingUp, Trophy, Skull, Sparkles, Loader2, Flame, ExternalLink } from 'lucide-react';
+import { isFeaturedBox } from '../lib/boxMath';
 
 import usePageMeta from '../hooks/usePageMeta';
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
@@ -17,9 +18,10 @@ const sportColors = {
 };
 
 const verdictStyle = {
-  DUB:   { color: '#39FF14', icon: <Trophy className="w-12 h-12" />, sub: 'BUY THE WAX' },
-  MID:   { color: '#FACC15', icon: <Sparkles className="w-12 h-12" />, sub: 'RIP FOR FUN' },
-  TRASH: { color: '#FF3939', icon: <Skull className="w-12 h-12" />, sub: 'SAVE YOUR CASH' },
+  DUB:   { color: '#39FF14', icon: <Trophy className="w-12 h-12" />, sub: 'SEALED ABOVE MSRP' },
+  MID:   { color: '#FACC15', icon: <Sparkles className="w-12 h-12" />, sub: 'SEALED NEAR MSRP' },
+  TRASH: { color: '#FF3939', icon: <Skull className="w-12 h-12" />, sub: 'SEALED BELOW MSRP' },
+  'No market data yet': { color: '#E5E7EB', icon: <Brain className="w-12 h-12" />, sub: 'SEALED COMP NEEDED' },
 };
 
 export default function Analyzer() {
@@ -96,15 +98,11 @@ export default function Analyzer() {
                 {packs.map((p) => {
                   const sportClass = sportColors[p.sport] || 'border-white/20 bg-white/5 text-white/80';
                   const isActive = selectedId === p.pack_id;
-                  return (
-                    <button
-                      key={p.pack_id}
-                      onClick={() => pickPack(p.pack_id)}
-                      data-testid={`analyzer-pick-${p.pack_id}`}
-                      className={`text-left bg-[#0a0a0a] border p-4 transition-all ${
-                        isActive ? 'border-[#00F0FF]' : 'border-[#27272a] hover:border-white/40'
-                      }`}
-                    >
+                  const className = `text-left bg-[#0a0a0a] border p-4 transition-all block ${
+                    isActive ? 'border-[#00F0FF]' : 'border-[#27272a] hover:border-white/40'
+                  }`;
+                  const body = (
+                    <>
                       <div className={`inline-flex text-[10px] font-mono px-1.5 py-0.5 border ${sportClass} mb-2`}>
                         {p.sport}
                       </div>
@@ -113,6 +111,29 @@ export default function Analyzer() {
                         <span className="text-xs text-white/50">~${p.retail_price}</span>
                         <span className="text-[10px] font-mono text-[#FF0099]">{p.badge}</span>
                       </div>
+                    </>
+                  );
+                  if (isFeaturedBox(p.pack_id)) {
+                    return (
+                      <Link
+                        key={p.pack_id}
+                        to={`/box/${p.pack_id}`}
+                        data-testid={`analyzer-pick-${p.pack_id}`}
+                        className={className}
+                      >
+                        {body}
+                        <div className="mt-2 text-[10px] font-mono text-[#00F0FF]">OPEN THE MATH →</div>
+                      </Link>
+                    );
+                  }
+                  return (
+                    <button
+                      key={p.pack_id}
+                      onClick={() => pickPack(p.pack_id)}
+                      data-testid={`analyzer-pick-${p.pack_id}`}
+                      className={className}
+                    >
+                      {body}
                     </button>
                   );
                 })}
@@ -181,7 +202,9 @@ export default function Analyzer() {
 
 function AnalysisResult({ data }) {
   const v = data.verdict;
-  const style = verdictStyle[v.rating] || verdictStyle.MID;
+  const style = verdictStyle[v.rating] || verdictStyle['No market data yet'];
+  const ratingSlug = String(v.rating || '').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const longRating = String(v.rating || '').length > 8;
   const market = data.live_market;
   const sportClass = sportColors[data.pack.sport] || 'border-white/20 bg-white/5 text-white/80';
 
@@ -191,7 +214,7 @@ function AnalysisResult({ data }) {
       <div
         className="relative overflow-hidden border-2 p-6 sm:p-10"
         style={{ borderColor: style.color, background: `linear-gradient(135deg, ${style.color}11, #0a0a0a 60%)` }}
-        data-testid={`verdict-${v.rating.toLowerCase()}`}
+        data-testid={`verdict-${ratingSlug}`}
       >
         <div className="absolute top-0 right-0 w-72 h-72 rounded-full blur-[100px] opacity-20" style={{ background: style.color }} />
         <div className="relative z-10 grid grid-cols-1 lg:grid-cols-3 gap-6 items-center">
@@ -211,13 +234,13 @@ function AnalysisResult({ data }) {
                  style={{ borderColor: style.color, color: style.color }}>
               {style.icon}
             </div>
-            <div className="font-heading text-5xl sm:text-7xl font-black uppercase tracking-tight" style={{ color: style.color }}>
+            <div className={`font-heading font-black uppercase tracking-tight ${longRating ? 'text-3xl sm:text-4xl' : 'text-5xl sm:text-7xl'}`} style={{ color: style.color }}>
               {v.rating}
             </div>
             <div className="font-mono text-xs text-white/60 tracking-widest mt-1">{style.sub}</div>
             {v.expected_pull_value !== undefined && (
               <div className="mt-3 inline-flex flex-col gap-0.5 items-center bg-black/40 px-3 py-2 font-mono text-[11px] text-white/70">
-                <span>Expected: <span style={{ color: style.color }} className="font-bold">${v.expected_pull_value}</span></span>
+                <span>Top 4 chase EV: <span style={{ color: style.color }} className="font-bold">${v.top4_chase_ev ?? v.expected_pull_value}</span></span>
                 <span>Pack cost: <span className="text-white">${v.pack_cost}</span> <span className="text-white/40 text-[9px]">({v.pack_cost_source})</span></span>
               </div>
             )}

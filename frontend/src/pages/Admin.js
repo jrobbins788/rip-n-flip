@@ -8,6 +8,8 @@ import {
   Upload, Trash2, FileText, Search, ShieldCheck, ShieldOff, Crown, Calendar,
 } from 'lucide-react';
 
+import usePageMeta from '../hooks/usePageMeta';
+
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 const TABS = [
@@ -18,6 +20,12 @@ const TABS = [
 ];
 
 export default function Admin() {
+  usePageMeta({
+    title: "Admin — Rip N' Flip",
+    description: "Admin tools.",
+    path: "/admin",
+    robots: "noindex",
+  });
   const { user, loading: authLoading } = useAuth();
   const [tab, setTab] = useState('dashboard');
   const [forbidden, setForbidden] = useState(false);

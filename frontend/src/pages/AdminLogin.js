@@ -2,10 +2,17 @@ import { useState, useEffect } from 'react';
 import axios from 'axios';
 import { toast } from 'sonner';
 import { Shield, Lock, Mail, Loader2 } from 'lucide-react';
+import usePageMeta from '../hooks/usePageMeta';
 
 const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
 
 export default function AdminLogin() {
+  usePageMeta({
+    title: "Admin login — Rip N' Flip",
+    description: "Admin sign-in.",
+    path: "/admin/login",
+    robots: "noindex",
+  });
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);

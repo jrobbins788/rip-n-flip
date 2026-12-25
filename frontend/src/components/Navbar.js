@@ -31,13 +31,16 @@ export default function Navbar() {
 
   const navLinks = [
     { path: '/analyzer', label: 'ANALYZER', accent: 'green' },
+    { path: '/boxes', label: 'BOXES' },
     { path: '/predictor', label: 'PREDICT' },
     { path: '/case', label: 'BINDER' },
     { path: '/binders', label: 'GALLERY' },
     { path: '/marketplace', label: 'MARKET' },
   ];
 
-  const isActive = (path) => location.pathname === path;
+  const isActive = (path) => (
+    location.pathname === path || (path === '/boxes' && location.pathname.startsWith('/box/'))
+  );
 
   const handleLogout = async () => {
     await logout();

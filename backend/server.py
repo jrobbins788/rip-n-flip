@@ -24,6 +24,7 @@ from bs4 import BeautifulSoup
 import stripe as stripe_sdk
 from emergentintegrations.payments.stripe.checkout import StripeCheckout, CheckoutSessionResponse, CheckoutStatusResponse, CheckoutSessionRequest
 from marketplace_checkout import listing_id_to_mark_sold
+from box_math import FEATURED_BOX_IDS, live_overlay_from_verdict
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -513,10 +514,10 @@ HOT_PACKS_NOW = [
         "search_query": "panini prizm basketball hobby box sealed",
         "checklist_set": "Prizm Basketball",
         "chase_cards": [
-            {"name": "Wembanyama Prizm RC", "rarity": "Base RC (chase parallel)", "value": "$200-2000+", "why": "Generational"},
-            {"name": "Wembanyama Gold Prizm /10", "rarity": "Gold /10", "value": "$30,000+", "why": "Top tier grail"},
-            {"name": "Wembanyama Auto /99", "rarity": "Numbered Auto", "value": "$15,000+", "why": "1-of-99 Wemby on-card"},
-            {"name": "Edwards Choice Prizm", "rarity": "Insert", "value": "$200-800", "why": "Face of new gen"},
+            {"name": "Wembanyama Prizm RC", "rarity": "Base RC (chase parallel)", "value": "$200-2000+", "why": "Generational", "tier": "Color Prizms", "checklist_pool_size": 300},
+            {"name": "Wembanyama Gold Prizm /10", "rarity": "Gold /10", "value": "$30,000+", "why": "Top tier grail", "tier": "Numbered /10 or less", "checklist_pool_size": 300},
+            {"name": "Wembanyama Auto /99", "rarity": "Numbered Auto", "value": "$15,000+", "why": "1-of-99 Wemby on-card", "tier": "Auto", "checklist_pool_size": 100},
+            {"name": "Edwards Choice Prizm", "rarity": "Insert", "value": "$200-800", "why": "Face of new gen", "tier": "Silver/Gold parallels", "checklist_pool_size": 25},
         ],
         "tier_odds": [
             {"tier": "Base / Veterans", "odds_text": "Every pack", "ratio": 1.0},
@@ -533,10 +534,10 @@ HOT_PACKS_NOW = [
         "search_query": "panini prizm football hobby box sealed",
         "checklist_set": "Prizm Football",
         "chase_cards": [
-            {"name": "CJ Stroud Prizm RC", "rarity": "Base RC", "value": "$50-500", "why": "OROY"},
-            {"name": "Caleb Williams Prizm RC", "rarity": "Base RC", "value": "$30-300", "why": "Bears QB future"},
-            {"name": "Mahomes Color Blast", "rarity": "Insert", "value": "$300-1500", "why": "GOAT chase insert"},
-            {"name": "Stroud Gold /10", "rarity": "Gold /10", "value": "$3000-8000", "why": "Top RC parallel"},
+            {"name": "CJ Stroud Prizm RC", "rarity": "Base RC", "value": "$50-500", "why": "OROY", "tier": "Color Prizms", "checklist_pool_size": 300},
+            {"name": "Caleb Williams Prizm RC", "rarity": "Base RC", "value": "$30-300", "why": "Bears QB future", "tier": "Color Prizms", "checklist_pool_size": 300},
+            {"name": "Mahomes Color Blast", "rarity": "Insert", "value": "$300-1500", "why": "GOAT chase insert", "tier": "Color Blast", "checklist_pool_size": 20},
+            {"name": "Stroud Gold /10", "rarity": "Gold /10", "value": "$3000-8000", "why": "Top RC parallel", "tier": "Numbered /25 or less", "checklist_pool_size": 300},
         ],
         "tier_odds": [
             {"tier": "Base / Rookies", "odds_text": "Every pack", "ratio": 1.0},
@@ -544,6 +545,7 @@ HOT_PACKS_NOW = [
             {"tier": "Silver Prizm RC", "odds_text": "1:8 packs", "ratio": 0.125},
             {"tier": "Auto", "odds_text": "1:24 packs", "ratio": 0.041},
             {"tier": "Numbered /25 or less", "odds_text": "1:case", "ratio": 0.005},
+            {"tier": "Color Blast", "odds_text": "1:case", "ratio": 0.005},
         ],
     },
     {
@@ -553,10 +555,10 @@ HOT_PACKS_NOW = [
         "search_query": "topps chrome baseball hobby box sealed",
         "checklist_set": "Topps Chrome Baseball",
         "chase_cards": [
-            {"name": "Ohtani Refractor", "rarity": "Refractor", "value": "$100-600", "why": "Two-way legend"},
-            {"name": "Holliday Refractor RC", "rarity": "Rookie Refractor", "value": "$150-500", "why": "#1 prospect"},
-            {"name": "Ohtani SuperFractor 1/1", "rarity": "1/1", "value": "$50,000+", "why": "Ultimate grail"},
-            {"name": "Gold Refractor /50", "rarity": "Gold /50", "value": "$200-2000", "why": "Centered chase"},
+            {"name": "Ohtani Refractor", "rarity": "Refractor", "value": "$100-600", "why": "Two-way legend", "tier": "Refractor", "checklist_pool_size": 200},
+            {"name": "Holliday Refractor RC", "rarity": "Rookie Refractor", "value": "$150-500", "why": "#1 prospect", "tier": "Refractor", "checklist_pool_size": 200},
+            {"name": "Ohtani SuperFractor 1/1", "rarity": "1/1", "value": "$50,000+", "why": "Ultimate grail", "tier": "SuperFractor 1/1", "checklist_pool_size": 200},
+            {"name": "Gold Refractor /50", "rarity": "Gold /50", "value": "$200-2000", "why": "Centered chase", "tier": "Color Refractor", "checklist_pool_size": 200},
         ],
         "tier_odds": [
             {"tier": "Base", "odds_text": "Every pack", "ratio": 1.0},
@@ -573,10 +575,10 @@ HOT_PACKS_NOW = [
         "search_query": "panini select football hobby box sealed",
         "checklist_set": "Select Football",
         "chase_cards": [
-            {"name": "Stroud Kaboom", "rarity": "SSP Insert", "value": "$2000-8000", "why": "Iconic insert"},
-            {"name": "Mahomes Field Level Auto /35", "rarity": "Tier Auto", "value": "$1500+", "why": "Premier auto tier"},
-            {"name": "Tie-Dye Prizm /25", "rarity": "Numbered /25", "value": "$300-1200", "why": "Color match potential"},
-            {"name": "Caleb Williams Concourse RC", "rarity": "Tier 1 RC", "value": "$30-150", "why": "Entry chase"},
+            {"name": "Stroud Kaboom", "rarity": "SSP Insert", "value": "$2000-8000", "why": "Iconic insert", "tier": "Kaboom SSP", "checklist_pool_size": 20},
+            {"name": "Mahomes Field Level Auto /35", "rarity": "Tier Auto", "value": "$1500+", "why": "Premier auto tier", "tier": "Auto", "checklist_pool_size": 50},
+            {"name": "Tie-Dye Prizm /25", "rarity": "Numbered /25", "value": "$300-1200", "why": "Color match potential", "tier": "Tier Prizms", "checklist_pool_size": 300},
+            {"name": "Caleb Williams Concourse RC", "rarity": "Tier 1 RC", "value": "$30-150", "why": "Entry chase", "tier": "Concourse Base", "checklist_pool_size": 250},
         ],
         "tier_odds": [
             {"tier": "Concourse Base", "odds_text": "Every pack", "ratio": 1.0},
@@ -593,10 +595,10 @@ HOT_PACKS_NOW = [
         "search_query": "upper deck series 1 hockey hobby box",
         "checklist_set": "Upper Deck Series 1",
         "chase_cards": [
-            {"name": "Bedard Young Guns RC", "rarity": "YG Rookie", "value": "$100-800", "why": "Generational"},
-            {"name": "Carlsson YG", "rarity": "YG Rookie", "value": "$30-150", "why": "Strong sophomore"},
-            {"name": "McDavid Canvas", "rarity": "Canvas Parallel", "value": "$15-60", "why": "Best player on planet"},
-            {"name": "Bedard Exclusives /100", "rarity": "Numbered /100", "value": "$1500-5000", "why": "Chase parallel"},
+            {"name": "Bedard Young Guns RC", "rarity": "YG Rookie", "value": "$100-800", "why": "Generational", "tier": "Young Guns", "checklist_pool_size": 50},
+            {"name": "Carlsson YG", "rarity": "YG Rookie", "value": "$30-150", "why": "Strong sophomore", "tier": "Young Guns", "checklist_pool_size": 50},
+            {"name": "McDavid Canvas", "rarity": "Canvas Parallel", "value": "$15-60", "why": "Best player on planet", "tier": "Canvas", "checklist_pool_size": 200},
+            {"name": "Bedard Exclusives /100", "rarity": "Numbered /100", "value": "$1500-5000", "why": "Chase parallel", "tier": "Exclusives /100", "checklist_pool_size": 50},
         ],
         "tier_odds": [
             {"tier": "Base", "odds_text": "Every pack", "ratio": 1.0},
@@ -613,10 +615,10 @@ HOT_PACKS_NOW = [
         "search_query": "topps chrome champions league hobby box",
         "checklist_set": "Topps Chrome UCL",
         "chase_cards": [
-            {"name": "Bellingham Refractor", "rarity": "Refractor", "value": "$50-300", "why": "Madrid superstar"},
-            {"name": "Mbappe Refractor RC variation", "rarity": "Refractor", "value": "$80-500", "why": "Madrid debut RC"},
-            {"name": "Yamal Refractor RC", "rarity": "Rookie Refractor", "value": "$100-600", "why": "Generational young talent"},
-            {"name": "SuperFractor 1/1", "rarity": "1/1", "value": "$15,000+", "why": "Top of the food chain"},
+            {"name": "Bellingham Refractor", "rarity": "Refractor", "value": "$50-300", "why": "Madrid superstar", "tier": "Refractor", "checklist_pool_size": 200},
+            {"name": "Mbappe Refractor RC variation", "rarity": "Refractor", "value": "$80-500", "why": "Madrid debut RC", "tier": "Refractor", "checklist_pool_size": 200},
+            {"name": "Yamal Refractor RC", "rarity": "Rookie Refractor", "value": "$100-600", "why": "Generational young talent", "tier": "Refractor", "checklist_pool_size": 200},
+            {"name": "SuperFractor 1/1", "rarity": "1/1", "value": "$15,000+", "why": "Top of the food chain", "tier": "SuperFractor 1/1", "checklist_pool_size": 200},
         ],
         "tier_odds": [
             {"tier": "Base", "odds_text": "Every pack", "ratio": 1.0},
@@ -624,6 +626,7 @@ HOT_PACKS_NOW = [
             {"tier": "Color Refractor", "odds_text": "1:18 packs", "ratio": 0.055},
             {"tier": "Auto", "odds_text": "1:hobby box", "ratio": 0.041},
             {"tier": "Numbered /5 or less", "odds_text": "1:case", "ratio": 0.005},
+            {"tier": "SuperFractor 1/1", "odds_text": "1:case+", "ratio": 0.001},
         ],
     },
     {
@@ -633,10 +636,10 @@ HOT_PACKS_NOW = [
         "search_query": "panini mosaic football blaster box",
         "checklist_set": "Mosaic Football",
         "chase_cards": [
-            {"name": "Stroud Mosaic RC", "rarity": "Base RC", "value": "$15-60", "why": "Affordable RC entry"},
-            {"name": "Genesis parallels", "rarity": "SSP Parallel", "value": "$50-500", "why": "Blaster-only chase"},
-            {"name": "Caleb Williams Pink Camo", "rarity": "Retail Parallel", "value": "$15-80", "why": "Walmart blaster exclusive"},
-            {"name": "Mosaic Auto", "rarity": "Auto (rare)", "value": "$200-2000", "why": "Hit of the box"},
+            {"name": "Stroud Mosaic RC", "rarity": "Base RC", "value": "$15-60", "why": "Affordable RC entry", "tier": "Base", "checklist_pool_size": 300},
+            {"name": "Genesis parallels", "rarity": "SSP Parallel", "value": "$50-500", "why": "Blaster-only chase", "tier": "Genesis SSP", "checklist_pool_size": 20},
+            {"name": "Caleb Williams Pink Camo", "rarity": "Retail Parallel", "value": "$15-80", "why": "Walmart blaster exclusive", "tier": "Pink Camo / Reactive", "checklist_pool_size": 300},
+            {"name": "Mosaic Auto", "rarity": "Auto (rare)", "value": "$200-2000", "why": "Hit of the box", "tier": "Auto", "checklist_pool_size": 50},
         ],
         "tier_odds": [
             {"tier": "Base", "odds_text": "Every pack", "ratio": 1.0},
@@ -653,10 +656,10 @@ HOT_PACKS_NOW = [
         "search_query": "panini national treasures basketball hobby box",
         "checklist_set": "National Treasures Basketball",
         "chase_cards": [
-            {"name": "Wemby NT RPA /99", "rarity": "RPA /99", "value": "$30,000+", "why": "Top RC patch auto"},
-            {"name": "Logoman 1/1", "rarity": "1/1 Patch", "value": "$50,000+", "why": "Holy grail"},
-            {"name": "Edwards NT Auto", "rarity": "On-card Auto", "value": "$2000+", "why": "Premium tier auto"},
-            {"name": "Booklet RPA /10", "rarity": "Booklet /10", "value": "$8000+", "why": "Premium booklet"},
+            {"name": "Wemby NT RPA /99", "rarity": "RPA /99", "value": "$30,000+", "why": "Top RC patch auto", "tier": "Numbered /99", "checklist_pool_size": 100},
+            {"name": "Logoman 1/1", "rarity": "1/1 Patch", "value": "$50,000+", "why": "Holy grail", "tier": "Logoman 1/1", "checklist_pool_size": 5},
+            {"name": "Edwards NT Auto", "rarity": "On-card Auto", "value": "$2000+", "why": "Premium tier auto", "tier": "RPA Auto", "checklist_pool_size": 40},
+            {"name": "Booklet RPA /10", "rarity": "Booklet /10", "value": "$8000+", "why": "Premium booklet", "tier": "Booklet", "checklist_pool_size": 20},
         ],
         "tier_odds": [
             {"tier": "Auto / Patch", "odds_text": "Every card has a hit", "ratio": 1.0},
@@ -749,18 +752,31 @@ def _compute_verdict(retail_price: float, live_avg: Optional[float], pack: dict)
 
 
 def _midpoint_of_value_range(s: str) -> float:
-    """Parse '$200-2000+' or '$30,000+' into a midpoint estimate (legacy fallback only)."""
+    """Closed ranges use the midpoint. A range with + uses the first stated number."""
     if not s:
         return 0.0
     nums = re.findall(r"[\d,]+", s.replace("$", "").replace(",", ""))
     if not nums:
         return 0.0
     try:
-        if len(nums) == 1:
+        if "+" in s or len(nums) == 1:
             return float(nums[0])
         return (float(nums[0]) + float(nums[1])) / 2
     except ValueError:
         return 0.0
+
+
+def _catalog_value_source(raw: str) -> str:
+    return "Catalog range, low end" if "+" in (raw or "") else "Catalog range, middle"
+
+
+def _chase_probability(pack: dict, card: dict) -> float:
+    tier_name = card.get("tier")
+    pool = int(card.get("checklist_pool_size") or 0)
+    tier = next((item for item in pack.get("tier_odds") or [] if item.get("tier") == tier_name), None)
+    if not tier or pool < 1:
+        raise ValueError(f"{card.get('name')} needs a tier and a checklist pool")
+    return float(tier.get("ratio") or 0) / pool
 
 
 async def _real_market_verdict(pack: dict) -> dict:
@@ -794,6 +810,14 @@ async def _real_market_verdict(pack: dict) -> dict:
 
     sealed_avg = pack_sold.get("avg") if pack_sold.get("count", 0) > 0 else pack_active.get("avg")
     sealed_source = "sold" if (pack_sold.get("count", 0) > 0) else ("active" if pack_active.get("count", 0) > 0 else None)
+    sealed_observed_at = None
+    sealed_data_source = None
+    if pack_sold.get("count", 0) > 0 and pack_sold.get("avg") is not None:
+        sealed_observed_at = datetime.now(timezone.utc).isoformat()
+        sealed_data_source = pack_sold.get("data_source")
+    elif sealed_source == "active":
+        sealed_observed_at = datetime.now(timezone.utc).isoformat()
+        sealed_data_source = pack_active.get("data_source")
 
     # ── Persist last_known_avg whenever we got fresh data ──
     if sealed_avg:
@@ -839,6 +863,8 @@ async def _real_market_verdict(pack: dict) -> dict:
             if data.get("avg"):
                 sealed_avg = float(data["avg"])
                 sealed_source = "cached_sold" if sold_flag else "cached_active"
+                sealed_observed_at = fetched.isoformat()
+                sealed_data_source = data.get("data_source")
                 cached_age_days = max(0, (datetime.now(timezone.utc) - fetched).days)
                 break
 
@@ -851,9 +877,11 @@ async def _real_market_verdict(pack: dict) -> dict:
         if lk and lk.get("last_known_avg"):
             sealed_avg = float(lk["last_known_avg"])
             sealed_source = "last_known"
+            sealed_data_source = None
             try:
                 lu = lk.get("last_updated")
                 if isinstance(lu, str):
+                    sealed_observed_at = lu
                     lu_dt = datetime.fromisoformat(lu)
                     if lu_dt.tzinfo is None:
                         lu_dt = lu_dt.replace(tzinfo=timezone.utc)
@@ -869,11 +897,9 @@ async def _real_market_verdict(pack: dict) -> dict:
         pack_cost = float(pack["retail_price"])
         pack_cost_source = "msrp_fallback"  # signals UI: market data unavailable
 
-    # 3) Chase cards — real sold prices for each
+    # 3) Chase cards — real sold prices for each listed card
     chase_market = []
-    chase_pull_odds = []  # weighted sum of (avg_sold × probability) → expected value contribution
-    # Tier ratios for chase-tier weighting (the rarer tiers have lower odds but higher value)
-    rare_tier_ratio = sum(t["ratio"] for t in pack["tier_odds"] if t["ratio"] < 0.1)
+    chase_pull_odds = []  # sum of (card value × tier ratio / checklist pool)
 
     for c in pack["chase_cards"]:
         query = f"{pack['checklist_set']} {c['name']} sold"
@@ -882,8 +908,15 @@ async def _real_market_verdict(pack: dict) -> dict:
         except Exception:
             sold = {"avg": None, "count": 0}
         actual_avg = sold.get("avg") if sold.get("count", 0) > 0 else None
-        # Fallback to estimated value range mid if eBay doesn't return data
         fallback = _midpoint_of_value_range(c.get("value", ""))
+        card_value = actual_avg if actual_avg else fallback
+        if actual_avg and sold.get("data_source") == "ebay_active_proxy":
+            source_label = "Current listings"
+        elif actual_avg:
+            source_label = "Recent sold comps"
+        else:
+            source_label = _catalog_value_source(c.get("value") or "")
+        per_card_prob = _chase_probability(pack, c)
         chase_market.append({
             "name": c["name"],
             "rarity": c.get("rarity"),
@@ -892,24 +925,18 @@ async def _real_market_verdict(pack: dict) -> dict:
             "estimated_value": c.get("value"),
             "estimated_midpoint": fallback,
             "data_source": "ebay_sold" if actual_avg else "estimated",
+            "value_used": card_value,
+            "source_label": source_label,
+            "observed_at": datetime.now(timezone.utc).isoformat() if actual_avg else None,
+            "tier": c.get("tier"),
+            "checklist_pool_size": c.get("checklist_pool_size"),
+            "probability": per_card_prob,
         })
-        # For EV math: if we have real sold data, use it. Otherwise use estimate.
-        card_value = actual_avg if actual_avg else fallback
-
-        # Probability of pulling this specific chase ≈ rare_tier_ratio / num_chase_cards (rough)
-        per_card_prob = rare_tier_ratio / max(1, len(pack["chase_cards"]))
         chase_pull_odds.append(card_value * per_card_prob)
 
-    expected_chase_value = sum(chase_pull_odds)
+    # Top 4 chase EV is these listed cards only. The $5 floor is not added.
+    expected_pull_value = round(sum(chase_pull_odds), 2)
 
-    # Add baseline value from non-chase pulls (rough: $1-3 per common pack)
-    # Most packs have 8-12 cards; chase rarely hits, base value averages ~$5-15 per pack
-    base_value_floor = 5.0  # conservative baseline
-
-    expected_pull_value = round(expected_chase_value + base_value_floor, 2)
-
-    # 4) Verdict logic — based on REAL math, not 0-100 score
-    margin_pct = ((expected_pull_value - pack_cost) / pack_cost * 100) if pack_cost > 0 else 0
     factors = []
 
     if sealed_avg:
@@ -921,7 +948,7 @@ async def _real_market_verdict(pack: dict) -> dict:
         })
     else:
         factors.append({
-            "label": "Sealed market data unavailable from eBay",
+            "label": "Sealed market data unavailable",
             "value": "(rate-limited or no listings)",
             "tone": "neutral",
         })
@@ -933,39 +960,44 @@ async def _real_market_verdict(pack: dict) -> dict:
         "tone": "positive" if chase_with_data >= 2 else "neutral",
     })
     factors.append({
-        "label": "Expected pull value (avg)",
+        "label": "Top 4 chase EV",
         "value": f"${expected_pull_value}",
         "tone": "neutral",
     })
     factors.append({
-        "label": "Pack cost (eBay sealed or MSRP)",
+        "label": "Pack cost (sealed comp or MSRP)",
         "value": f"${pack_cost:.2f}",
         "tone": "neutral",
     })
-    factors.append({
-        "label": "Expected return on rip",
-        "value": f"{margin_pct:+.0f}%",
-        "tone": "positive" if margin_pct > 5 else "negative" if margin_pct < -20 else "neutral",
-    })
 
-    # Verdict thresholds — based purely on EV vs pack cost
-    if expected_pull_value >= pack_cost * 1.05:
-        rating = "DUB"
-        summary = f"Expected ~${expected_pull_value} per rip on a ${pack_cost:.0f} pack. Real market data says it's worth ripping."
-    elif expected_pull_value >= pack_cost * 0.7:
-        rating = "MID"
-        summary = f"Expected ~${expected_pull_value} per rip on a ${pack_cost:.0f} pack. Roughly break-even — rip for fun, don't expect profit."
+    # The word is not taken from the four chase cards. Intelligence adjust
+    # overwrites this with sealed demand vs MSRP, or "No market data yet".
+    msrp = float(pack.get("retail_price") or 0) or 1.0
+    if pack_cost_source == "msrp_fallback":
+        rating = "No market data yet"
+        summary = "No sealed comp, so this pack is not rated. A rating compares sealed market demand with MSRP."
     else:
-        rating = "TRASH"
-        summary = f"Expected ~${expected_pull_value} per rip on a ${pack_cost:.0f} pack. You'll lose money on average. Buy singles instead."
+        market_score = pack_cost / msrp
+        if market_score >= 1.05:
+            rating = "DUB"
+            summary = "Sealed market demand is above MSRP. That is a retail find. It is not a reason to rip a box bought at the resale price."
+        elif market_score >= 0.70:
+            rating = "MID"
+            summary = "Sealed market demand is close to MSRP. The rating compares the sealed price with MSRP, not the cards inside."
+        else:
+            rating = "TRASH"
+            summary = "Sealed market demand is below MSRP. The rating compares the sealed price with MSRP, not the cards inside."
 
     return {
         "rating": rating,
         "summary": summary,
         "factors": factors,
         "expected_pull_value": expected_pull_value,
+        "top4_chase_ev": expected_pull_value,
         "pack_cost": round(pack_cost, 2),
         "pack_cost_source": pack_cost_source,
+        "pack_cost_data_source": sealed_data_source,
+        "pack_cost_observed_at": sealed_observed_at if pack_cost_source != "msrp_fallback" else None,
         "pack_cost_cached_age_days": cached_age_days,
         "chase_market": chase_market,
         "based_on": "real_ebay_sold_data",
@@ -1049,6 +1081,52 @@ async def analyze_pack(pack_id: str, request: Request):
         "chase_cards": pack["chase_cards"],
         "tier_odds": pack["tier_odds"],
         "verdict": verdict,
+    }
+
+
+def _box_public(pack: dict) -> dict:
+    return {
+        "slug": pack["pack_id"],
+        "name": pack["name"],
+        "sport": pack["sport"],
+        "tagline": pack["tagline"],
+        "why_hot": pack["why_hot"],
+        "retail_price": pack["retail_price"],
+        "badge": pack["badge"],
+    }
+
+
+@api_router.get("/boxes")
+async def list_featured_boxes():
+    """The five flagship boxes, one per sport. Catalog only — no price fetch."""
+    boxes = []
+    for pack_id in FEATURED_BOX_IDS:
+        pack = next((p for p in HOT_PACKS_NOW if p["pack_id"] == pack_id), None)
+        if pack:
+            boxes.append(_box_public(pack))
+    return {"boxes": boxes, "count": len(boxes)}
+
+
+@api_router.get("/boxes/{slug}")
+async def featured_box_detail(slug: str):
+    """Dated inputs for one box page. Public, and it does not spend the analyzer cap."""
+    if slug not in FEATURED_BOX_IDS:
+        raise HTTPException(status_code=404, detail="Box not found")
+    pack = next((p for p in HOT_PACKS_NOW if p["pack_id"] == slug), None)
+    if not pack:
+        raise HTTPException(status_code=404, detail="Box not found")
+
+    verdict = await _real_market_verdict(pack)
+    hit_rates = {"total_pulls": 0, "rarity_share": {}, "sample_loggers": 0, "last_updated": None}
+    try:
+        hit_rates = await _get_internal_hit_rates(slug)
+        verdict = _intelligence_adjust(verdict, pack, hit_rates)
+    except Exception as ex:
+        logger.warning(f"box page intelligence adjust failed for {slug}: {ex}")
+
+    return {
+        "box": _box_public(pack),
+        "live": live_overlay_from_verdict(verdict, hit_rates),
     }
 
 
@@ -3833,13 +3911,14 @@ async def _get_internal_hit_rates(pack_type_id: str) -> dict:
     total = int(doc.get("total_pulls") or 0)
     by_rarity = doc.get("by_rarity") or {}
     if total == 0:
-        return {"total_pulls": 0, "rarity_share": {}, "sample_loggers": 0}
+        return {"total_pulls": 0, "rarity_share": {}, "sample_loggers": 0, "last_updated": doc.get("last_updated")}
     rarity_share = {k: round(v / total, 4) for k, v in by_rarity.items() if isinstance(v, (int, float))}
     return {
         "total_pulls": total,
         "rarity_share": rarity_share,
         "sample_loggers": len(doc.get("unique_loggers") or []),
         "by_card_top": dict(sorted((doc.get("by_card") or {}).items(), key=lambda kv: -kv[1])[:5]),
+        "last_updated": doc.get("last_updated"),
     }
 
 
@@ -3907,16 +3986,19 @@ def _intelligence_adjust(verdict: dict, pack: dict, hit_rates: dict) -> dict:
             4,
         )
 
-    # ── 4) Verdict rating — purely from normalized score
-    if final_score >= 1.05:
+    # ── 4) Verdict rating — sealed demand vs MSRP. No sealed comp is not a rating.
+    if pack_cost_source == "msrp_fallback":
+        rating = "No market data yet"
+        rating_blurb = "No sealed comp, so this pack is not rated. A rating compares sealed market demand with MSRP."
+    elif final_score >= 1.05:
         rating = "DUB"
-        rating_blurb = "Real signal says this pack is paying out above MSRP — worth the chase."
+        rating_blurb = "Sealed market demand is above MSRP. That is a retail find. It is not a reason to rip a box bought at the resale price."
     elif final_score >= 0.70:
         rating = "MID"
-        rating_blurb = "Pack is trading close to MSRP — rip for the thrill, not the flip."
+        rating_blurb = "Sealed market demand is close to MSRP. The rating compares the sealed price with MSRP, not the cards inside."
     else:
         rating = "TRASH"
-        rating_blurb = "Average ripper loses money on this one. Buy singles instead."
+        rating_blurb = "Sealed market demand is below MSRP. The rating compares the sealed price with MSRP, not the cards inside."
 
     intel_block = {
         "training_pulls": total,
@@ -3937,15 +4019,18 @@ def _intelligence_adjust(verdict: dict, pack: dict, hit_rates: dict) -> dict:
     }
 
     # Build a short, human-readable summary for the UI
-    if used_pull_weight > 0:
+    if pack_cost_source == "msrp_fallback":
+        summary = rating_blurb
+        based_on = "no_sealed_comp"
+    elif used_pull_weight > 0:
         summary = (
             f"{confidence['label']} ({total} community pulls + live market): "
-            f"score {final_score:.2f}. {rating_blurb}"
+            f"score {final_score:.2f}. Sealed market demand vs MSRP. {rating_blurb}"
         )
         based_on = "ebay_market + internal_pull_data"
     else:
         summary = (
-            f"{confidence['label']}: market score {market_perf:.2f}. {rating_blurb}"
+            f"{confidence['label']}: market score {market_perf:.2f}. Sealed market demand vs MSRP. {rating_blurb}"
         )
         based_on = "ebay_market"
 
@@ -3963,7 +4048,7 @@ def _intelligence_adjust(verdict: dict, pack: dict, hit_rates: dict) -> dict:
         "tone": "positive" if confidence["tier"] == 3 else "neutral",
     })
     factors.append({
-        "label": "Market performance (eBay avg / MSRP)",
+        "label": "Market performance (sealed avg / MSRP)",
         "value": f"{market_perf:.2f}×",
         "tone": "positive" if market_perf >= 1.05 else "negative" if market_perf < 0.85 else "neutral",
     })
